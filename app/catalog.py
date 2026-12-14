@@ -370,23 +370,69 @@ def _hints(model_id: str, tags: list[str]) -> list[str]:
     return hints
 
 
-def search(query: str, gguf_only: bool = False, limit: int = 30) -> list[dict]:
+SEARCH_FORMATS = {"fp8": "FP8", "awq": "AWQ", "gptq": "GPTQ", "gguf": "GGUF", "exl2": "EXL2", "exl3": "EXL3"}
+
+
+def _row(m) -> dict:
+    tags = list(getattr(m, "tags", None) or [])
+    return {
+        "id": m.id, "downloads": getattr(m, "downloads", None), "likes": getattr(m, "likes", None),
+        "pipeline_tag": getattr(m, "pipeline_tag", None), "params": params_from_name(m.id),
+        "hints": _hints(m.id, tags), "gated": getattr(m, "gated", None),
+    }
+
+
+def _list(**kwargs) -> list:
+    try:
+        return list(_api().list_models(**kwargs))
+    except Exception as e:  # noqa: BLE001
+        raise UserError(f"Hugging Face search failed: {e}") from e
+
+
+def search(query: str, fmt: str = "", limit: int = 40) -> list[dict]:
+    """Search Hugging Face. With fmt (fp8, awq, gguf…) only repos of that format are returned:
+    repos tagged with it, plus repos whose name contains it (many FP8 repos are only named '-FP8')."""
     q = (query or "").strip()
     if not q:
         raise UserError("Type something to search for.")
-    kwargs = {"search": q, "sort": "downloads", "limit": max(1, min(limit, 100))}
-    if gguf_only:
-        kwargs["filter"] = "gguf"
+    fmt = (fmt or "").lower()
+    if fmt and fmt not in SEARCH_FORMATS:
+        raise UserError(f"Unknown format filter '{fmt}'")
+    limit = max(1, min(limit, 100))
+    found: dict[str, dict] = {}
+    if not fmt:
+        for m in _list(search=q, sort="downloads", limit=limit):
+            found[m.id] = _row(m)
+    else:
+        for m in _list(search=q, filter=fmt, sort="downloads", limit=limit):
+            found[m.id] = _row(m)
+        for m in _list(search=q, sort="downloads", limit=300):
+            if fmt in m.id.lower() and m.id not in found:
+                found[m.id] = _row(m)
+        found = {k: v for k, v in found.items() if SEARCH_FORMATS[fmt] in v["hints"]}
+    rows = sorted(found.values(), key=lambda r: r["downloads"] or 0, reverse=True)
+    return rows[:limit]
+
+
+def versions(repo_text: str, limit: int = 100) -> dict:
+    """Quantized versions (FP8, AWQ, GPTQ, GGUF, EXL2…) of a model, via Hugging Face's model tree.
+
+    Quantized repos carry a 'base_model:quantized:<original>' tag. If the given repo is itself a quantized
+    copy, its original's other versions are listed too.
+    """
+    repo = normalize_repo(repo_text)
+    bases = [repo]
     try:
-        results = list(_api().list_models(**kwargs))
-    except Exception as e:  # noqa: BLE001
-        raise UserError(f"Hugging Face search failed: {e}") from e
-    out = []
-    for m in results:
-        tags = list(getattr(m, "tags", None) or [])
-        out.append({
-            "id": m.id, "downloads": getattr(m, "downloads", None), "likes": getattr(m, "likes", None),
-            "pipeline_tag": getattr(m, "pipeline_tag", None), "params": params_from_name(m.id),
-            "hints": _hints(m.id, tags), "gated": getattr(m, "gated", None),
-        })
-    return out
+        for t in _api().model_info(repo).tags or []:
+            if t.startswith("base_model:quantized:"):
+                bases.append(t.split(":", 2)[2])
+    except Exception:  # noqa: BLE001 - versions are a nice-to-have; inspect reports repo errors
+        pass
+    found: dict[str, dict] = {}
+    for base in dict.fromkeys(bases):
+        for m in _list(filter=f"base_model:quantized:{base}", sort="downloads", limit=limit):
+            if m.id != repo:
+                found[m.id] = _row(m)
+    rows = sorted(found.values(), key=lambda r: r["downloads"] or 0, reverse=True)
+    counts = {label: sum(1 for r in rows if label in r["hints"]) for label in SEARCH_FORMATS.values()}
+    return {"repo": repo, "bases": list(dict.fromkeys(bases)), "versions": rows, "counts": counts}

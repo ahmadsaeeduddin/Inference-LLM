@@ -12,14 +12,17 @@ from . import settings
 
 settings.ensure_dirs()
 
-from . import catalog, downloads, installer, jobs, ollama_daemon, system  # noqa: E402
+from . import catalog, downloads, gateway, installer, jobs, ollama_daemon, serving, system  # noqa: E402
 from .errors import UserError  # noqa: E402
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     jobs.manager.init()
+    await serving.manager.init()
     yield
+    await serving.manager.shutdown()  # engines keep running; the panel re-attaches on next start
+    await gateway.close()
 
 
 app = FastAPI(title="Inference-LLM Control Panel", lifespan=lifespan)
@@ -91,8 +94,13 @@ def get_catalog():
 
 
 @app.get("/api/hf/search")
-def hf_search(q: str, gguf: bool = False, limit: int = 30):
-    return catalog.search(q, gguf, limit)
+def hf_search(q: str, format: str = "", limit: int = 40):
+    return catalog.search(q, format, limit)
+
+
+@app.get("/api/hf/versions")
+def hf_versions(repo: str):
+    return catalog.versions(repo)
 
 
 @app.get("/api/hf/inspect")
@@ -148,6 +156,54 @@ async def delete_ollama_model(name: str):
     return {"deleted": name}
 
 
+# ---------------------------------------------------------------- serving (Phase 3)
+class DeploymentIn(BaseModel):
+    source_key: str
+    engine: str
+    served_name: str = ""
+    options: dict = {}
+
+
+@app.get("/api/serve/sources")
+async def serve_sources():
+    return await serving.list_sources()
+
+
+@app.get("/api/deployments")
+def list_deployments():
+    return serving.manager.list()
+
+
+@app.post("/api/deployments")
+async def create_deployment(body: DeploymentIn):
+    return await serving.manager.create(body.source_key, body.engine, body.served_name, body.options)
+
+
+@app.post("/api/deployments/{dep_id}/stop")
+async def stop_deployment(dep_id: str):
+    return await serving.manager.stop(dep_id)
+
+
+@app.post("/api/deployments/{dep_id}/restart")
+async def restart_deployment(dep_id: str):
+    return await serving.manager.restart(dep_id)
+
+
+@app.delete("/api/deployments/{dep_id}")
+async def remove_deployment(dep_id: str):
+    await serving.manager.remove(dep_id)
+    return {"removed": dep_id}
+
+
+@app.get("/api/deployments/{dep_id}/log")
+def deployment_log(dep_id: str, offset: int | None = None):
+    return serving.manager.read_log(dep_id, offset)
+
+
+# ---------------------------------------------------------------- gateway (Phase 4): /v1/*
+app.include_router(gateway.router)
+
+
 # ---------------------------------------------------------------- settings
 class SettingsIn(BaseModel):
     hf_token: str | None = None
@@ -155,6 +211,7 @@ class SettingsIn(BaseModel):
     vllm_python: str | None = None
     tabby_python: str | None = None
     llamacpp_ref: str | None = None
+    ollama_context_length: str | None = None
 
 
 @app.get("/api/settings")

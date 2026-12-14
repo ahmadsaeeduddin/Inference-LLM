@@ -19,5 +19,7 @@ groups:
     models:
       - repo: Qwen/Qwen3-0.6B
         notes: Safetensors, for vLLM.
+      - repo: Qwen/Qwen3-0.6B-FP8
+        notes: Pre-quantized FP8, for vLLM. Same model at half the download size.
       - repo: unsloth/Qwen3-0.6B-GGUF
         notes: GGUF, for llama.cpp / Ollama.

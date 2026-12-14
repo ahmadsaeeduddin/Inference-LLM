@@ -10,12 +10,14 @@ import time
 
 import httpx
 
+from . import settings
 from .jobs import Job
 from .settings import ENGINES, LOGS, OLLAMA_MODELS, OLLAMA_PORT, STATE, subprocess_env
 
 BIN = ENGINES / "ollama" / "bin" / "ollama"
 BASE = f"http://127.0.0.1:{OLLAMA_PORT}"
 PID_FILE = STATE / "ollama.pid"
+SIG_FILE = STATE / "ollama.env.json"
 LOG_FILE = LOGS / "ollama.log"
 
 _proc: subprocess.Popen | None = None
@@ -36,16 +38,35 @@ async def is_up() -> bool:
         return False
 
 
-async def ensure_running(force: bool = False) -> None:
+def _daemon_env() -> dict:
+    """Settings the daemon is started with. Changing them requires a daemon restart."""
+    return {
+        "OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}",
+        "OLLAMA_MODELS": str(OLLAMA_MODELS),
+        "OLLAMA_KEEP_ALIVE": "-1",  # deployed models stay loaded until stopped from the panel
+        "OLLAMA_CONTEXT_LENGTH": settings.load()["ollama_context_length"] or "8192",
+    }
+
+
+async def ensure_running(force: bool = False, restart_if_changed: bool = False) -> None:
     global _proc
     async with _start_lock:
+        wanted = _daemon_env()
         if await is_up():
-            return
+            current = None
+            try:
+                current = json.loads(SIG_FILE.read_text())
+            except (OSError, ValueError):
+                pass
+            if not restart_if_changed or current == wanted:
+                return
+            await asyncio.to_thread(stop)  # restart so new settings (context length…) apply
         if not installed():
             raise RuntimeError("Ollama is not installed. Install it on the Installation tab first.")
         if not force and time.time() < _fail["until"]:
             raise RuntimeError(_fail["error"])
-        env = subprocess_env({"OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}", "OLLAMA_MODELS": str(OLLAMA_MODELS)})
+        env = subprocess_env(wanted)
+        SIG_FILE.write_text(json.dumps(wanted))
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         kw = {"start_new_session": True} if os.name != "nt" else {}
         with open(LOG_FILE, "ab") as logf:
@@ -168,3 +189,28 @@ async def pull(job: Job, name: str) -> None:
                 last_status = status
     if last_status != "success":
         raise RuntimeError("Pull ended without success")
+
+
+async def load(name: str) -> None:
+    """Load a model into VRAM and keep it there (used by Ollama deployments)."""
+    await ensure_running(force=True, restart_if_changed=True)
+    async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=10)) as c:
+        r = await c.post(f"{BASE}/api/generate", json={"model": name, "keep_alive": -1})
+        if r.status_code >= 400:
+            raise RuntimeError(f"Ollama could not load {name}: {r.text[:300]}")
+
+
+async def unload(name: str) -> None:
+    if not await is_up():
+        return
+    async with httpx.AsyncClient(timeout=60) as c:
+        await c.post(f"{BASE}/api/generate", json={"model": name, "keep_alive": 0})
+
+
+async def loaded_models() -> list[str]:
+    try:
+        async with httpx.AsyncClient(timeout=5) as c:
+            r = await c.get(f"{BASE}/api/ps")
+            return [m.get("name") or m.get("model") for m in (r.json().get("models") or [])]
+    except (httpx.HTTPError, ValueError):
+        return []

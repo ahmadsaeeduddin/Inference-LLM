@@ -215,3 +215,31 @@ label.check { display: flex; align-items: center; gap: 7px; font-size: 13px; cur
   main { padding: 0 14px 30px; }
   .grid.two { grid-template-columns: 1fr; }
 }
+
+/* ---- Phase 3–4 */
+select, textarea {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 7px;
+  padding: 8px 11px; font: inherit; width: 100%;
+}
+select:focus, textarea:focus { outline: none; border-color: var(--accent-2); }
+textarea { resize: vertical; }
+.segmented button:disabled { opacity: .5; cursor: default; }
+code.endpoint { font-size: 14px; padding: 8px 12px; display: block; }
+pre.code {
+  font-family: var(--mono); font-size: 12.5px; background: #0a0c10; border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px 14px; margin: 0; overflow-x: auto; color: #c9cfdb;
+}
+.pg { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+.pg > .card + .card { margin-top: 0; }
+.pg-messages { height: calc(100vh - 290px); min-height: 320px; overflow-y: auto; padding-right: 6px; }
+.msg { padding: 10px 14px; border-radius: 10px; margin-bottom: 10px; border: 1px solid var(--border); }
+.msg.user { background: rgba(122, 162, 255, .08); margin-left: 15%; }
+.msg.assistant { background: var(--panel-2); margin-right: 5%; }
+.msg-role { font-size: 11.5px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+.msg-body { white-space: pre-wrap; word-break: break-word; }
+.msg-stats { font-size: 11.5px; color: var(--muted); margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; }
+.think { margin: 2px 0 8px; font-size: 13px; }
+.think summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.think .msg-body { border-left: 2px solid var(--border); padding-left: 10px; margin-top: 6px; }
+.cursor { animation: pulse 1s infinite; color: var(--accent); }
+@media (max-width: 860px) { .pg { grid-template-columns: 1fr; } .pg-messages { height: 55vh; } }

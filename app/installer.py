@@ -59,6 +59,14 @@ def _meta(name: str) -> dict:
     return ENGINE_META[name]
 
 
+def _ensure_not_serving(name: str, title: str) -> None:
+    from . import serving  # local import: serving imports engines which import this package's modules
+    active = serving.manager.active_for_engine(name)
+    if active:
+        names = ", ".join(d.served_name for d in active)
+        raise ConflictError(f"{title} is serving {names}. Stop it on the Serve tab first.")
+
+
 def _required_files(name: str) -> list:
     d = ENGINE_META[name]["dir"]
     return {
@@ -118,6 +126,7 @@ async def install(name: str) -> dict:
     meta = _meta(name)
     if manager.active("install", name):
         raise ConflictError(f"{meta['title']} is already being installed")
+    _ensure_not_serving(name, meta["title"])
     if name == "ollama":
         await asyncio.to_thread(ollama_daemon.stop)
     _checks.pop(name, None)
@@ -134,6 +143,7 @@ async def uninstall(name: str) -> dict:
     meta = _meta(name)
     if manager.active("install", name):
         raise ConflictError(f"{meta['title']} is being installed; cancel that first")
+    _ensure_not_serving(name, meta["title"])
     if name == "ollama":
         await asyncio.to_thread(ollama_daemon.stop)
     await asyncio.to_thread(shutil.rmtree, meta["dir"], True)

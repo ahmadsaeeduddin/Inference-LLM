@@ -41,9 +41,9 @@ const FORMAT_TITLES = {
 const engineChip = (e) => `<span class="chip eng">${esc(ENGINE_TITLES[e] || e)}</span>`;
 const fmtChip = (f) => `<span class="chip fmt">${esc(FORMAT_TITLES[f] || f || "?")}</span>`;
 function statusClass(s) {
-  if (["succeeded", "complete", "installed", "success"].includes(s)) return "ok";
-  if (["failed"].includes(s)) return "bad";
-  if (["running", "queued", "downloading"].includes(s)) return "busy";
+  if (["succeeded", "complete", "installed", "success", "ready"].includes(s)) return "ok";
+  if (["failed", "crashed"].includes(s)) return "bad";
+  if (["running", "queued", "downloading", "starting", "stopping"].includes(s)) return "busy";
   if (["cancelled", "partial", "interrupted"].includes(s)) return "warn";
   return "";
 }
@@ -74,8 +74,9 @@ function toast(msg, kind = "info", ms = 4500) {
 const state = {
   tab: null, timer: null, renderToken: 0, lastHtml: "",
   system: null, catalog: null, inspect: new Map(),
-  libSource: "hf", searchQuery: "", ggufOnly: false, searchResults: null,
-  logJob: null, logOffset: 0, logTimer: null, modalRepo: null,
+  libSource: "hf", searchQuery: "", searchFormat: "", searchResults: null, versions: new Map(), versionsFilter: "all",
+  logJob: null, logKind: "job", logOffset: 0, logTimer: null, modalRepo: null,
+  serve: null, chat: [], pgModel: "", pgAbort: null, pgSettings: { system: "", temperature: 0.7, top_p: 0.95, max_tokens: 2048 },
 };
 
 const TABS = [
@@ -84,9 +85,9 @@ const TABS = [
   { id: "library", title: "Model Library", render: renderLibrary, after: afterLibrary },
   { id: "downloads", title: "Downloads", render: renderDownloads, poll: 1500 },
   { sep: true },
-  { id: "serve", title: "Serve", phase: 3 },
-  { id: "playground", title: "Playground", phase: 4 },
-  { id: "endpoints", title: "Endpoints", phase: 4 },
+  { id: "serve", title: "Serve", render: renderServe, update: updateServe, poll: 2500 },
+  { id: "playground", title: "Playground", render: renderPlayground, after: afterPlayground },
+  { id: "endpoints", title: "Endpoints", render: renderEndpoints, poll: 5000 },
   { id: "logs", title: "Logs", phase: 5 },
   { id: "metrics", title: "Metrics", phase: 5 },
   { sep: true },
@@ -123,6 +124,11 @@ async function refresh(first = false) {
   clearTimeout(state.timer);
   const token = ++state.renderToken;
   try {
+    if (!first && tab.update) {
+      await tab.update();
+      if (tab.poll && token === state.renderToken && state.tab === tab.id) state.timer = setTimeout(() => refresh(false), tab.poll);
+      return;
+    }
     const html = await tab.render(first);
     if (token !== state.renderToken || state.tab !== tab.id) return;
     if (html !== state.lastHtml) {
@@ -154,7 +160,7 @@ function renderChrome(sys) {
 
 /* ================================================================ Overview */
 async function renderOverview() {
-  const [sys, engines, dl] = await Promise.all([api("/api/system"), api("/api/engines"), api("/api/downloads")]);
+  const [sys, engines, dl, deps] = await Promise.all([api("/api/system"), api("/api/engines"), api("/api/downloads"), api("/api/deployments")]);
   state.system = sys;
   renderChrome(sys);
   const gpu = sys.gpu;
@@ -186,8 +192,14 @@ async function renderOverview() {
   const steps = [
     [installed.length > 0, `Install at least one engine`, "#install"],
     [complete.length > 0, `Download a model`, "#library"],
-    [false, `Serve it and test it (Phase 3–4)`, null],
+    [deps.some((d) => d.status === "ready"), `Serve it`, "#serve"],
+    [false, `Chat with it, then share the endpoint`, "#playground"],
   ];
+  const live = deps.filter((d) => ["starting", "ready", "stopping"].includes(d.status));
+  const servingCard = `<div class="card"><div class="card-head"><h3>Serving</h3><a href="#serve" class="small">Manage →</a></div>
+    ${live.length ? live.map((d) => `<div class="row between" style="padding:5px 0"><span class="mono">${esc(d.served_name)}</span>
+      <span class="row gap"><span class="muted small">${esc(d.engine_title)}</span><span class="badge ${statusClass(d.status)}">${esc(d.status)}</span></span></div>`).join("")
+      : `<p class="muted small" style="margin:0">Nothing is being served yet.</p>`}</div>`;
   const pod = sys.pod;
   return `
   <div class="grid three">
@@ -211,6 +223,7 @@ async function renderOverview() {
       </div>
       <div class="small muted" style="margin-top:8px">${fmtBytes(dl.disk.free)} free for models</div>
     </div>
+    ${servingCard}
     <div class="card"><h3>Getting started</h3>
       <ol class="steps">${steps.map(([done, text, href], i) => `<li class="${done ? "done" : ""}"><span class="dot">${done ? "✓" : i + 1}</span>
         ${href ? `<a href="${href}">${esc(text)}</a>` : `<span class="muted">${esc(text)}</span>`}</li>`).join("")}</ol>
@@ -292,10 +305,15 @@ async function renderLibrary() {
     <div class="card">
       <div class="row gap">
         <input id="hf-q" placeholder="Search Hugging Face (e.g. qwen abliterated) or paste a repo id / URL" value="${esc(state.searchQuery)}">
-        <label class="check"><input type="checkbox" id="hf-gguf" ${state.ggufOnly ? "checked" : ""}> GGUF only</label>
+        <select id="hf-format" style="width:auto" title="Only show repos in this format">
+          ${[["", "Any format"], ["fp8", "FP8"], ["awq", "AWQ"], ["gptq", "GPTQ"], ["gguf", "GGUF"], ["exl2", "EXL2"], ["exl3", "EXL3"]]
+            .map(([v, l]) => `<option value="${v}" ${state.searchFormat === v ? "selected" : ""}>${l}</option>`).join("")}
+        </select>
         <button class="btn primary" data-action="hf-search">Search</button>
         <button class="btn" data-action="hf-open-input" title="Open the exact repo id typed in the box">Open repo</button>
       </div>
+      <div class="small muted" style="margin-top:8px">Tip: choose <b>FP8</b> to find pre-quantized FP8 repos. They download at half the size of BF16 and run on vLLM.
+        Each model's detail window also lists its FP8 / AWQ / GGUF versions.</div>
       <div id="hf-results">${state.searchResults ? searchResultsHtml(state.searchResults) : ""}</div>
     </div>
     ${state.catalog.groups.map((g) => `
@@ -367,11 +385,11 @@ async function doSearch() {
   const q = ($("#hf-q")?.value || "").trim();
   if (!q) return;
   state.searchQuery = q;
-  state.ggufOnly = !!$("#hf-gguf")?.checked;
+  state.searchFormat = $("#hf-format")?.value || "";
   const box = $("#hf-results");
   box.innerHTML = `<div class="loading">Searching…</div>`;
   try {
-    state.searchResults = await api(`/api/hf/search?q=${encodeURIComponent(q)}&gguf=${state.ggufOnly}`);
+    state.searchResults = await api(`/api/hf/search?q=${encodeURIComponent(q)}&format=${encodeURIComponent(state.searchFormat)}`);
     box.innerHTML = searchResultsHtml(state.searchResults);
   } catch (e) {
     box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
@@ -404,6 +422,7 @@ async function openRepo(repoText) {
   openModal(`<div class="modal-head"><h2 class="mono">${esc(repo)}</h2><button class="btn ghost" data-action="close-modal">Close</button></div>
     <div class="loading">Reading repo from Hugging Face…</div>`, "wide");
   state.modalRepo = repo; // set after openModal(), which resets modal state
+  state.versionsFilter = "all";
   await refreshRepoModal();
 }
 
@@ -416,6 +435,7 @@ async function refreshRepoModal() {
     state.inspect.set(repo, info);
     const box = $("#modal-root .modal");
     if (box) box.innerHTML = repoDetail(info);
+    loadVersions(info.repo);
   } catch (e) {
     const box = $("#modal-root .modal");
     if (box && state.modalRepo === repo) {
@@ -477,7 +497,47 @@ function repoDetail(info) {
     </div>
     ${info.variants.length ? `<div class="table-wrap"><table>
       <tr><th>Option</th><th>Download</th><th>Engines</th><th>Runs as · VRAM fit</th><th></th></tr>${rows}</table></div>`
-      : `<div class="err-box">Nothing downloadable was found in this repo.</div>`}`;
+      : `<div class="err-box">Nothing downloadable was found in this repo.</div>`}
+    <div class="section-title">Quantized versions of this model (FP8 · AWQ · GPTQ · GGUF · EXL2)</div>
+    <div id="repo-versions"><div class="loading">Looking up versions on Hugging Face…</div></div>`;
+}
+
+async function loadVersions(repo) {
+  try {
+    let v = state.versions.get(repo);
+    if (!v) {
+      v = await api(`/api/hf/versions?repo=${encodeURIComponent(repo)}`);
+      state.versions.set(repo, v);
+    }
+    if (state.modalRepo === repo) renderVersions(v);
+  } catch (e) {
+    const box = $("#repo-versions");
+    if (box && state.modalRepo === repo) box.innerHTML = `<div class="err-box">${esc(e.message)}</div>`;
+  }
+}
+
+function renderVersions(v) {
+  const box = $("#repo-versions");
+  if (!box) return;
+  if (!v.versions.length) {
+    box.innerHTML = `<p class="muted small">No quantized versions are linked to this model on Hugging Face. Try the search box with the FP8 filter.</p>`;
+    return;
+  }
+  const f = state.versionsFilter;
+  const filters = [["all", `All (${v.versions.length})`], ...Object.entries(v.counts).filter(([, n]) => n).map(([k, n]) => [k, `${k} (${n})`])];
+  const rows = v.versions.filter((r) => f === "all" || r.hints.includes(f));
+  box.innerHTML = `
+    <div class="row gap wrap" style="margin-bottom:8px">${filters.map(([k, l]) =>
+      `<button class="btn sm ${f === k ? "primary" : "ghost"}" data-action="versions-filter" data-filter="${esc(k)}" data-repo="${esc(v.repo)}">${esc(l)}</button>`).join("")}</div>
+    ${v.counts.FP8 ? `<div class="info-box">FP8 versions download at about half the size of BF16 and load faster on vLLM. Quality is usually very close to the original.</div>` : ""}
+    <div class="table-wrap" style="max-height:340px;overflow-y:auto"><table>
+      <tr><th>Repo</th><th>Format</th><th>Downloads</th><th></th></tr>
+      ${rows.length ? rows.map((r) => `<tr><td class="mono">${esc(r.id)}</td>
+        <td>${r.hints.map((h) => `<span class="chip hint">${esc(h)}</span>`).join("") || `<span class="muted small">other</span>`}</td>
+        <td>${fmtNum(r.downloads)}</td>
+        <td class="right"><button class="btn sm" data-action="hf-open" data-repo="${esc(r.id)}">Open</button></td></tr>`).join("")
+        : `<tr><td colspan="4" class="muted small">None in this format.</td></tr>`}
+    </table></div>`;
 }
 
 /* ================================================================ Downloads */
@@ -572,12 +632,374 @@ async function renderSettings() {
       ${field("set-vllm-py", "vLLM Python version", s.vllm_python, "", "3.12")}
       ${field("set-tabby-py", "TabbyAPI Python version", s.tabby_python, "", "3.11")}
       ${field("set-llama-ref", "llama.cpp git tag/branch", s.llamacpp_ref, "Empty = latest master. Example: <code>b6500</code>", "master")}
+      ${field("set-ollama-ctx", "Ollama context length (tokens)", s.ollama_context_length, "Applies to every Ollama model. Takes effect the next time an Ollama model is started on the Serve tab.", "8192")}
       <p class="small muted">These apply the next time you install or reinstall an engine.</p>
       <button class="btn primary" data-action="save-settings">Save settings</button>
     </div>
     <div class="card narrow"><h3>Paths on this pod</h3>
       <div class="kv">${Object.entries(s.paths).map(([k, v]) => `<div>${esc(k.replace("_", " "))}</div><div class="mono">${esc(v)}</div>`).join("")}</div>
     </div>`;
+}
+
+/* ================================================================ Serve (Phase 3) */
+function selFor(data, sourceKey, engine) {
+  const s = data.sources.find((x) => x.key === sourceKey) || data.sources[0];
+  if (!s) return null;
+  const installed = s.engines.filter((e) => data.engines[e] && data.engines[e].installed);
+  return { sourceKey: s.key, engine: s.engines.includes(engine) ? engine : (installed[0] || s.engines[0]) };
+}
+
+async function renderServe() {
+  const [data, deps] = await Promise.all([api("/api/serve/sources"), api("/api/deployments")]);
+  state.serve = state.serve || {};
+  state.serve.data = data;
+  const keep = state.serve.sel || {};
+  state.serve.sel = selFor(data, keep.sourceKey, keep.engine);
+  state.serve.depsHtml = deploymentsHtml(deps);
+  return `<div id="deploy-list">${state.serve.depsHtml}</div>
+    <div class="section-title">Start a model</div>
+    <div class="card" id="serve-form">${serveFormHtml()}</div>`;
+}
+
+async function updateServe() {
+  const deps = await api("/api/deployments");
+  const el = $("#deploy-list");
+  const html = deploymentsHtml(deps);
+  if (el && html !== state.serve.depsHtml) { el.innerHTML = html; state.serve.depsHtml = html; }
+}
+
+function deploymentsHtml(deps) {
+  if (!deps.length) return `<div class="card"><p class="muted small" style="margin:0">Nothing is served yet. Pick a downloaded model below and press <b>Start serving</b>.</p></div>`;
+  return `<div class="grid two">${deps.map(depCard).join("")}</div>`;
+}
+
+function depCard(d) {
+  const active = ["starting", "ready", "stopping"].includes(d.status);
+  const timing = d.status === "starting" ? `starting for ${fmtDur(d.starting_for)}`
+    : d.status === "ready" ? `up for ${fmtDur(d.uptime)}` : d.stopped ? `stopped ${ago(d.stopped)}` : "";
+  const opts = Object.entries(d.options || {}).filter(([, v]) => v !== "" && v !== false && v != null)
+    .map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v === true ? "on" : String(v).split("/").pop())}</span>`).join("");
+  return `<div class="card">
+    <div class="card-head"><div><div class="card-title mono">${esc(d.served_name)}</div><div class="small muted">${esc(d.title)}</div></div>
+      <span class="badge ${statusClass(d.status)}">${esc(d.status)}</span></div>
+    <div class="kv"><div>Engine</div><div>${esc(d.engine_title)}${d.port ? ` <span class="muted small">· internal port ${d.port}</span>` : ""}</div>
+      <div>State</div><div>${esc(timing)}${d.restarts ? ` · restarted ${d.restarts}×` : ""}</div></div>
+    ${opts ? `<div style="margin-top:8px">${opts}</div>` : ""}
+    ${d.status === "starting" ? `<div class="info-box">Loading the model onto the GPU. The first start can take 2–10 minutes for big models. Open the log to follow along.</div>` : ""}
+    ${d.error && !active ? `<div class="err-box">${esc(d.error)}</div>` : ""}
+    <div class="row gap wrap" style="margin-top:12px">
+      <button class="btn sm" data-action="dep-log" data-id="${esc(d.id)}" data-title="${esc(d.served_name)}">Log</button>
+      ${d.status === "ready" ? `<button class="btn sm primary" data-action="dep-chat" data-name="${esc(d.served_name)}">Chat</button>` : ""}
+      ${active ? `<button class="btn sm danger" data-action="dep-stop" data-id="${esc(d.id)}" data-name="${esc(d.served_name)}">Stop</button>`
+        : `<button class="btn sm" data-action="dep-restart" data-id="${esc(d.id)}">Restart</button>
+           <button class="btn sm ghost danger" data-action="dep-remove" data-id="${esc(d.id)}" data-name="${esc(d.served_name)}">Remove</button>`}
+    </div></div>`;
+}
+
+function serveFormHtml() {
+  const data = state.serve.data, sel = state.serve.sel;
+  if (!sel) return `<p class="muted" style="margin:0">No downloaded models yet. Download one from the <a href="#library">Model Library</a> first (Hugging Face, or pull one with Ollama).</p>`;
+  const src = data.sources.find((s) => s.key === sel.sourceKey);
+  const local = data.sources.filter((s) => s.kind === "local"), oll = data.sources.filter((s) => s.kind === "ollama");
+  const opt = (s) => `<option value="${esc(s.key)}" ${s.key === sel.sourceKey ? "selected" : ""}>${esc(s.title)}${s.label ? " · " + esc(s.label) : ""} (${esc(FORMAT_TITLES[s.format] || s.format)}, ${fmtBytes(s.size)})</option>`;
+  const engButtons = src.engines.map((e) => {
+    const m = data.engines[e] || {};
+    return `<button class="${e === sel.engine ? "active" : ""}" data-action="serve-engine" data-engine="${esc(e)}">${esc(m.title || e)}${m.installed ? "" : " (not installed)"}</button>`;
+  }).join("");
+  const meta = data.engines[sel.engine] || {};
+  const sugg = (src.suggested || {})[sel.engine] || {};
+  const fields = (meta.options || []).map((o) => optionField(o, o.key in sugg ? sugg[o.key] : o.default, src)).join("");
+  const g = (data.gpu.gpus || [])[0];
+  return `
+    <label class="field"><span>Model</span><select id="sv-source">
+      ${local.length ? `<optgroup label="Hugging Face downloads">${local.map(opt).join("")}</optgroup>` : ""}
+      ${oll.length ? `<optgroup label="Ollama models">${oll.map(opt).join("")}</optgroup>` : ""}
+    </select></label>
+    ${src.path ? `<div class="small muted mono" style="margin:-8px 0 10px">${esc(src.path)}</div>` : ""}
+    <div style="margin-bottom:14px">${src.serve_options.map(fitPill).join("")}</div>
+    <div class="field"><span class="small muted">Engine</span><div><div class="segmented" style="margin:6px 0 0">${engButtons}</div></div></div>
+    ${meta.installed ? "" : `<div class="warn-box">${esc(meta.title || sel.engine)} is not installed. <a href="#install">Install it</a> first.</div>`}
+    ${meta.note ? `<div class="info-box">${esc(meta.note)}</div>` : ""}
+    <label class="field"><span>Served name (what clients send as <code>model</code>)</span><input id="sv-name" value="${esc(src.served_name)}"></label>
+    <div class="grid two" style="gap:0 18px">${fields}</div>
+    ${g ? `<p class="small muted">GPU right now: ${fmtBytes(g.mem_used)} used of ${fmtBytes(g.mem_total)} (${esc(g.name)}).</p>` : ""}
+    <div class="row gap"><button class="btn primary" data-action="serve-start" ${meta.installed ? "" : "disabled"}>Start serving</button>
+      <button class="btn ghost" data-action="serve-reload">Reload model list</button></div>`;
+}
+
+function optionField(o, value, src) {
+  const help = o.help ? `<div class="small muted" style="margin-top:4px">${esc(o.help)}</div>` : "";
+  const attrs = `data-opt="${esc(o.key)}" data-type="${esc(o.type)}"`;
+  if (o.type === "bool") {
+    return `<label class="check" style="margin:4px 0 16px;white-space:normal"><input type="checkbox" ${attrs} ${value ? "checked" : ""}> ${esc(o.label)}</label>`;
+  }
+  if (o.type === "select") {
+    const choices = o.dynamic === "mmproj" ? [["", (src.mmproj || []).length ? "None" : "None (no mmproj downloaded)"], ...(src.mmproj || []).map((m) => [m.path, m.label])] : o.choices;
+    return `<label class="field"><span>${esc(o.label)}</span><select ${attrs}>${choices.map(([v, l]) =>
+      `<option value="${esc(v)}" ${String(v) === String(value ?? "") ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>${help}</label>`;
+  }
+  return `<label class="field"><span>${esc(o.label)}</span><input ${attrs} value="${esc(value ?? "")}">${help}</label>`;
+}
+
+function rerenderServeForm() {
+  const el = $("#serve-form");
+  if (el) el.innerHTML = serveFormHtml();
+}
+
+async function serveStart(btn) {
+  const options = {};
+  document.querySelectorAll("#serve-form [data-opt]").forEach((el) => {
+    options[el.dataset.opt] = el.dataset.type === "bool" ? el.checked : el.value;
+  });
+  btn.disabled = true;
+  btn.textContent = "Starting…";
+  const r = await api("/api/deployments", { method: "POST", body: {
+    source_key: state.serve.sel.sourceKey, engine: state.serve.sel.engine,
+    served_name: $("#sv-name").value.trim(), options } });
+  toast(`Starting ${r.served_name}…`, "ok");
+  btn.disabled = false;
+  btn.textContent = "Start serving";
+  await updateServe();
+  openLog(r.id, `${r.served_name} · ${r.engine_title}`, "deploy");
+}
+
+/* ================================================================ Playground (Phase 4) */
+async function renderPlayground() {
+  const models = await api("/v1/models");
+  state.pgModels = models.data.map((m) => m.id);
+  if (!state.pgModels.includes(state.pgModel)) state.pgModel = state.pgModels[0] || "";
+  if (!state.pgModels.length) {
+    return `<div class="card empty"><h3>No model is being served</h3>
+      <p class="muted">Start one on the <a href="#serve">Serve</a> tab, then chat with it here.</p></div>`;
+  }
+  const s = state.pgSettings;
+  return `<div class="pg">
+    <div class="card pg-side">
+      <label class="field"><span>Model</span><select id="pg-model">${state.pgModels.map((m) =>
+        `<option value="${esc(m)}" ${m === state.pgModel ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+      <label class="field"><span>System prompt</span><textarea id="pg-system" rows="4" placeholder="Optional">${esc(s.system)}</textarea></label>
+      <div class="row gap"><label class="field grow"><span>Temperature</span><input id="pg-temp" value="${esc(s.temperature)}"></label>
+        <label class="field grow"><span>Top-p</span><input id="pg-topp" value="${esc(s.top_p)}"></label></div>
+      <label class="field"><span>Max tokens</span><input id="pg-max" value="${esc(s.max_tokens)}"></label>
+      <button class="btn ghost" data-action="pg-clear">Clear chat</button>
+      <p class="small muted">Chats go through the same <code>/v1</code> gateway your apps use, so a working chat means the endpoint works.</p>
+    </div>
+    <div class="card pg-main">
+      <div id="pg-messages" class="pg-messages"></div>
+      <div class="row gap" style="align-items:stretch;margin-top:12px">
+        <textarea id="pg-text" class="grow" rows="3" placeholder="Message… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="btn primary" id="pg-send" data-action="pg-send" ${state.pgAbort ? "disabled" : ""}>Send</button>
+          <button class="btn danger" id="pg-stop" data-action="pg-stop" ${state.pgAbort ? "" : "disabled"}>Stop</button>
+        </div>
+      </div>
+    </div></div>`;
+}
+function afterPlayground() { renderMessages(); }
+
+function splitThink(m) {
+  let thinking = m.reasoning || "", answer = m.content || "";
+  const open = answer.indexOf("<think>");
+  if (open !== -1) {  // engine without a reasoning parser: thinking is inline
+    const close = answer.indexOf("</think>", open);
+    if (close === -1) { thinking += answer.slice(open + 7); answer = answer.slice(0, open); }
+    else { thinking += answer.slice(open + 7, close); answer = answer.slice(0, open) + answer.slice(close + 8); }
+  } else if (answer.includes("</think>")) {  // chat template opened <think> itself
+    const close = answer.indexOf("</think>");
+    thinking += answer.slice(0, close);
+    answer = answer.slice(close + 8);
+  }
+  return { thinking: thinking.trim(), answer: answer.replace(/^\s+/, "") };
+}
+
+function statsText(s) {
+  const parts = [];
+  if (s.ttft != null) parts.push(`first token ${s.ttft.toFixed(2)} s`);
+  if (s.tps != null) parts.push(`${s.tps.toFixed(1)} tokens/s${s.estimated ? " (est.)" : ""}`);
+  if (s.prompt != null) parts.push(`${s.prompt} prompt + ${s.completion} completion tokens`);
+  parts.push(`total ${s.total.toFixed(1)} s`);
+  return parts.join(" · ");
+}
+
+function msgHtml(m, i) {
+  if (m.role === "user") return `<div class="msg user"><div class="msg-role">You</div><div class="msg-body">${esc(m.content)}</div></div>`;
+  const { thinking, answer } = splitThink(m);
+  const thinkingNow = m.streaming && !answer;
+  return `<div class="msg assistant" id="msg-${i}"><div class="msg-role">${esc(m.model || "Assistant")}</div>
+    ${thinking ? `<details class="think" ${thinkingNow || m.thinkOpen ? "open" : ""}><summary>Thinking${thinkingNow ? "…" : ""}</summary><div class="msg-body muted">${esc(thinking)}</div></details>` : ""}
+    <div class="msg-body">${esc(answer)}${m.streaming ? `<span class="cursor">▍</span>` : ""}</div>
+    ${m.note ? `<div class="small muted">${esc(m.note)}</div>` : ""}
+    ${m.error ? `<div class="err-box">${esc(m.error)}</div>` : ""}
+    ${m.stats ? `<div class="msg-stats">${esc(statsText(m.stats))}</div>` : ""}</div>`;
+}
+
+function renderMessages() {
+  const box = $("#pg-messages");
+  if (!box) return;
+  box.innerHTML = state.chat.length ? state.chat.map(msgHtml).join("")
+    : `<div class="muted small" style="padding:40px;text-align:center">Send a message to <b>${esc(state.pgModel)}</b> to check that it works.</div>`;
+  box.scrollTop = box.scrollHeight;
+}
+
+function updateMsg(i) {
+  const el = $(`#msg-${i}`), box = $("#pg-messages");
+  if (!el || !box) return;
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
+  const det = el.querySelector("details");
+  if (det) state.chat[i].thinkOpen = det.open;
+  el.outerHTML = msgHtml(state.chat[i], i);
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+function setPgBusy(busy) {
+  const send = $("#pg-send"), stop = $("#pg-stop");
+  if (send) send.disabled = busy;
+  if (stop) stop.disabled = !busy;
+}
+
+function readPgSettings() {
+  const num = (id, def) => { const v = parseFloat($(id)?.value); return isFinite(v) ? v : def; };
+  const s = state.pgSettings;
+  s.system = $("#pg-system")?.value || "";
+  s.temperature = num("#pg-temp", 0.7);
+  s.top_p = num("#pg-topp", 0.95);
+  s.max_tokens = Math.round(num("#pg-max", 2048));
+}
+
+async function pgSend() {
+  if (state.pgAbort) return;
+  const input = $("#pg-text");
+  const text = (input?.value || "").trim();
+  if (!text) return;
+  readPgSettings();
+  const s = state.pgSettings;
+  const model = $("#pg-model").value;
+  state.pgModel = model;
+  const history = [];
+  if (s.system) history.push({ role: "system", content: s.system });
+  for (const m of state.chat) history.push({ role: m.role, content: m.role === "assistant" ? splitThink(m).answer : m.content });
+  history.push({ role: "user", content: text });
+  state.chat.push({ role: "user", content: text });
+  const msg = { role: "assistant", content: "", reasoning: "", model, streaming: true };
+  state.chat.push(msg);
+  const idx = state.chat.length - 1;
+  input.value = "";
+  renderMessages();
+  const ctrl = new AbortController();
+  state.pgAbort = ctrl;
+  setPgBusy(true);
+  const t0 = performance.now();
+  let tFirst = null, usage = null, pieces = 0, raf = null;
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; updateMsg(idx); }); };
+  try {
+    const res = await fetch("/v1/chat/completions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
+      body: JSON.stringify({ model, messages: history, stream: true, temperature: s.temperature, top_p: s.top_p, max_tokens: s.max_tokens }),
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      let m = t;
+      try { const j = JSON.parse(t); m = (j.error && j.error.message) || j.detail || t; } catch { /* keep text */ }
+      throw new Error(`${res.status}: ${m}`);
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        let j;
+        try { j = JSON.parse(data); } catch { continue; }
+        if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+        if (j.usage) usage = j.usage;
+        const delta = (j.choices && j.choices[0] && j.choices[0].delta) || {};
+        const r = delta.reasoning_content || delta.reasoning || "";
+        const c = delta.content || "";
+        if (r || c) {
+          if (tFirst == null) tFirst = performance.now();
+          pieces++;
+          msg.reasoning += r;
+          msg.content += c;
+          schedule();
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name === "AbortError") msg.note = "Stopped.";
+    else msg.error = e.message;
+  }
+  const tEnd = performance.now();
+  const genSec = tFirst ? (tEnd - tFirst) / 1000 : 0;
+  const outTok = usage && usage.completion_tokens != null ? usage.completion_tokens : pieces;
+  msg.streaming = false;
+  msg.stats = {
+    ttft: tFirst ? (tFirst - t0) / 1000 : null, total: (tEnd - t0) / 1000,
+    prompt: usage ? usage.prompt_tokens : null, completion: usage ? usage.completion_tokens : null,
+    estimated: !usage, tps: genSec > 0.05 && outTok ? outTok / genSec : null,
+  };
+  state.pgAbort = null;
+  setPgBusy(false);
+  updateMsg(idx);
+}
+
+/* ================================================================ Endpoints (Phase 4) */
+async function renderEndpoints() {
+  const [sys, models, deps] = await Promise.all([api("/api/system"), api("/v1/models"), api("/api/deployments")]);
+  const base = `${sys.pod.public_url || location.origin}/v1`;
+  const name = (models.data[0] && models.data[0].id) || "MODEL_NAME";
+  const curl = `curl ${base}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d '{"model": "${name}", "messages": [{"role": "user", "content": "Hello!"}]}'`;
+  const py = `from openai import OpenAI  # pip install openai\n\nclient = OpenAI(base_url="${base}", api_key="not-needed")\n\nresp = client.chat.completions.create(\n    model="${name}",\n    messages=[{"role": "user", "content": "Hello!"}],\n)\nprint(resp.choices[0].message.content)`;
+  const pyStream = `stream = client.chat.completions.create(\n    model="${name}",\n    messages=[{"role": "user", "content": "Write a short poem."}],\n    stream=True,\n)\nfor chunk in stream:\n    if chunk.choices and chunk.choices[0].delta.content:\n        print(chunk.choices[0].delta.content, end="", flush=True)`;
+  const js = `const res = await fetch("${base}/chat/completions", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify({\n    model: "${name}",\n    messages: [{ role: "user", content: "Hello!" }],\n  }),\n});\nconsole.log((await res.json()).choices[0].message.content);`;
+  const snippet = (title, code) => `<div class="card"><div class="card-head"><h3>${esc(title)}</h3>
+    <button class="btn sm" data-action="copy" data-text="${esc(code)}">Copy</button></div><pre class="code">${esc(code)}</pre></div>`;
+  const shown = deps.filter((d) => ["starting", "ready", "stopping"].includes(d.status));
+  const rows = shown.length ? shown.map((d) => `<tr><td class="mono">${esc(d.served_name)}</td><td>${esc(d.engine_title)}</td>
+      <td class="small muted">${esc(d.title)}</td><td><span class="badge ${statusClass(d.status)}">${esc(d.status)}</span></td>
+      <td class="right"><button class="btn sm ghost" data-action="copy" data-text="${esc(d.served_name)}">Copy name</button></td></tr>`).join("")
+    : `<tr><td colspan="5" class="muted small">No models are being served. Start one on the <a href="#serve">Serve</a> tab.</td></tr>`;
+  return `
+    <div class="card"><h3>Base URL</h3>
+      <div class="row gap"><code class="endpoint grow">${esc(base)}</code><button class="btn sm" data-action="copy" data-text="${esc(base)}">Copy</button></div>
+      <p class="small muted">OpenAI-compatible: works with the OpenAI SDKs, LangChain, LlamaIndex, Open WebUI and most tools that accept a custom OpenAI base URL. Choose the model with the <code>model</code> field.</p>
+      <div class="warn-box">No authentication yet. Anyone who has this URL can use your GPU. Any API key value is accepted for now.</div>
+      ${sys.pod.public_url ? `<div class="info-box">RunPod's proxy drops requests that stay silent for about 100 seconds. Use <code>"stream": true</code> for long answers.</div>` : ""}
+    </div>
+    <div class="card"><h3>Models you can call</h3><div class="table-wrap"><table>
+      <tr><th>model</th><th>Engine</th><th>Source</th><th>Status</th><th></th></tr>${rows}</table></div></div>
+    <div class="card"><h3>Routes</h3><div class="table-wrap"><table>
+      <tr><th>Method</th><th>Path</th><th>Use</th></tr>
+      <tr><td>GET</td><td class="mono">/v1/models</td><td>List served models</td></tr>
+      <tr><td>POST</td><td class="mono">/v1/chat/completions</td><td>Chat (supports <code>stream</code>, tools if enabled)</td></tr>
+      <tr><td>POST</td><td class="mono">/v1/completions</td><td>Raw text completion</td></tr>
+      <tr><td>POST</td><td class="mono">/v1/embeddings</td><td>Embeddings (only for embedding models)</td></tr>
+    </table></div></div>
+    ${snippet("curl", curl)}
+    ${snippet("Python (openai SDK)", py)}
+    ${snippet("Python: streaming", pyStream)}
+    ${snippet("JavaScript (fetch)", js)}`;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+  toast("Copied to clipboard");
 }
 
 /* ================================================================ modals + logs */
@@ -592,13 +1014,14 @@ function closeModal() {
   $("#modal-root").innerHTML = "";
 }
 
-function openLog(jobId, title) {
+function openLog(jobId, title, kind = "job") {
   openModal(`<div class="modal-head"><h2>${esc(title || "Job log")}</h2>
       <div class="row gap"><span id="log-status" class="badge">…</span><span id="log-cancel"></span>
       <button class="btn ghost" data-action="close-modal">Close</button></div></div>
     <pre class="log" id="log-pre"></pre><div class="log-live" id="log-live"></div>`, "wide");
   state.logJob = jobId;
-  state.logOffset = 0;
+  state.logKind = kind;
+  state.logOffset = kind === "deploy" ? null : 0;
   pollLog();
 }
 
@@ -606,7 +1029,8 @@ async function pollLog() {
   const jobId = state.logJob;
   if (!jobId) return;
   let d = null;
-  try { d = await api(`/api/jobs/${jobId}/log?offset=${state.logOffset}`); }
+  const base = state.logKind === "deploy" ? `/api/deployments/${jobId}/log` : `/api/jobs/${jobId}/log`;
+  try { d = await api(state.logOffset == null ? base : `${base}?offset=${state.logOffset}`); }
   catch (e) { const l = $("#log-live"); if (l) l.textContent = e.message; }
   if (state.logJob !== jobId) return;
   if (d) {
@@ -617,12 +1041,14 @@ async function pollLog() {
     $("#log-live").textContent = d.live || "";
     $("#log-status").textContent = d.status;
     $("#log-status").className = `badge ${statusClass(d.status)}`;
-    $("#log-cancel").innerHTML = ACTIVE.includes(d.status)
+    if (d.truncated && !pre.dataset.noted) { pre.dataset.noted = "1"; pre.prepend(document.createTextNode("… (earlier lines omitted)\n")); }
+    const isDeploy = state.logKind === "deploy";
+    $("#log-cancel").innerHTML = !isDeploy && ACTIVE.includes(d.status)
       ? `<button class="btn sm danger" data-action="cancel" data-job="${esc(jobId)}">Cancel</button>` : "";
     if (atBottom) pre.scrollTop = pre.scrollHeight;
-    if (!ACTIVE.includes(d.status)) return;
+    if (!isDeploy && !ACTIVE.includes(d.status)) return;
   }
-  state.logTimer = setTimeout(pollLog, 1000);
+  state.logTimer = setTimeout(pollLog, state.logKind === "deploy" ? 1500 : 1000);
 }
 
 async function doOllamaPull() {
@@ -676,6 +1102,12 @@ document.addEventListener("click", async (e) => {
       case "lib-source": state.libSource = d.source; refresh(); break;
       case "hf-search": await doSearch(); break;
       case "hf-open": await openRepo(d.repo); break;
+      case "versions-filter": {
+        state.versionsFilter = d.filter;
+        const v = state.versions.get(d.repo);
+        if (v) renderVersions(v);
+        break;
+      }
       case "hf-open-input": await openRepo($("#hf-q")?.value); break;
       case "repo-refresh": {
         const repo = state.modalRepo;
@@ -711,15 +1143,47 @@ document.addEventListener("click", async (e) => {
         refresh();
         break;
       }
-      case "copy": {
-        await navigator.clipboard.writeText(d.text);
-        toast("Copied to clipboard");
+      case "copy": await copyText(d.text); break;
+      case "serve-engine": state.serve.sel.engine = d.engine; rerenderServeForm(); break;
+      case "serve-start": await serveStart(el); break;
+      case "serve-reload": {
+        state.serve.data = await api("/api/serve/sources");
+        state.serve.sel = selFor(state.serve.data, state.serve.sel && state.serve.sel.sourceKey, state.serve.sel && state.serve.sel.engine);
+        rerenderServeForm();
+        toast("Model list reloaded");
         break;
       }
+      case "dep-log": openLog(d.id, d.title, "deploy"); break;
+      case "dep-chat": state.pgModel = d.name; location.hash = "#playground"; break;
+      case "dep-stop": {
+        if (!confirm(`Stop serving ${d.name}? This frees its GPU memory.`)) return;
+        el.disabled = true; el.textContent = "Stopping…";
+        await api(`/api/deployments/${d.id}/stop`, { method: "POST" });
+        toast("Stopped", "ok");
+        await updateServe();
+        break;
+      }
+      case "dep-restart": {
+        el.disabled = true; el.textContent = "Starting…";
+        const r = await api(`/api/deployments/${d.id}/restart`, { method: "POST" });
+        toast(`Restarting ${r.served_name}…`, "ok");
+        await updateServe();
+        break;
+      }
+      case "dep-remove": {
+        if (!confirm(`Remove ${d.name} from the list? (The model files stay on disk.)`)) return;
+        await api(`/api/deployments/${d.id}`, { method: "DELETE" });
+        await updateServe();
+        break;
+      }
+      case "pg-send": await pgSend(); break;
+      case "pg-stop": if (state.pgAbort) state.pgAbort.abort(); break;
+      case "pg-clear": if (state.pgAbort) state.pgAbort.abort(); state.chat = []; renderMessages(); break;
       case "save-settings": {
         const body = {
           vllm_version: $("#set-vllm").value.trim(), vllm_python: $("#set-vllm-py").value.trim(),
           tabby_python: $("#set-tabby-py").value.trim(), llamacpp_ref: $("#set-llama-ref").value.trim(),
+          ollama_context_length: $("#set-ollama-ctx").value.trim(),
         };
         const tok = $("#set-hf").value.trim();
         if (tok) body.hf_token = tok;
@@ -741,6 +1205,14 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeModal();
   if (e.key === "Enter" && e.target.id === "hf-q") doSearch();
   if (e.key === "Enter" && e.target.id === "ollama-name") doOllamaPull().catch((err) => toast(err.message, "bad", 8000));
+  if (e.key === "Enter" && !e.shiftKey && e.target.id === "pg-text") { e.preventDefault(); pgSend(); }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "sv-source" && state.serve) {
+    state.serve.sel = selFor(state.serve.data, e.target.value, state.serve.sel && state.serve.sel.engine);
+    rerenderServeForm();
+  }
+  if (e.target.id === "pg-model") state.pgModel = e.target.value;
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "hf-q") state.searchQuery = e.target.value;

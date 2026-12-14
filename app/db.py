@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS jobs (
     meta TEXT
 );
 CREATE INDEX IF NOT EXISTS jobs_kind_target ON jobs (kind, target, created);
+CREATE TABLE IF NOT EXISTS deployments (
+    id TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    created REAL
+);
 """
 
 _lock = threading.Lock()

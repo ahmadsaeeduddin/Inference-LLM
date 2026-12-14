@@ -187,6 +187,9 @@ async def delete_local(local_id: str) -> None:
         raise NotFoundError("Model not found")
     if manager.active("download", local_id):
         raise ConflictError("Cancel the running download first")
+    from . import serving
+    if serving.manager.active_for_model(local_id):
+        raise ConflictError("This model is being served. Stop it on the Serve tab first.")
     await asyncio.to_thread(shutil.rmtree, d, True)
 
 

@@ -25,7 +25,7 @@ repo ID in the UI. The app reads the repo's file list from the Hugging Face API 
 
 | Source | Used for | How |
 |---|---|---|
-| **Hugging Face** (primary) | Every engine: safetensors / AWQ / GPTQ / FP8 → vLLM, GGUF → llama.cpp & Ollama, EXL2 → TabbyAPI | `huggingface_hub` into `/workspace/models/<repo>`; optional HF token for gated repos; `hf_transfer` for speed |
+| **Hugging Face** (primary) | Every engine: safetensors / AWQ / GPTQ / FP8 → vLLM, GGUF → llama.cpp & Ollama, EXL2 → TabbyAPI | `huggingface_hub` into `/workspace/models/<repo>`; optional HF token for gated repos; plain HTTP (Xet disabled) so progress and resume are reliable |
 | **Ollama library** (secondary) | Quick one-click pulls of models published at ollama.com | `ollama pull <name>` into `/workspace/ollama`; serves on Ollama only |
 
 - One copy per model: Hugging Face downloads go to `/workspace/models` and any compatible engine serves them from there.
@@ -130,6 +130,9 @@ ui/
 - Auth middleware hook is present but disabled (v1).
 
 ## 6. Build phases (each phase is tested on a real pod before moving on)
+
+Status: Phases 1–2 built and tested on a pod. Phases 3–4 built (engine adapters in `app/engines/`,
+deployments in `app/serving.py`, gateway in `app/gateway.py`, Serve / Playground / Endpoints tabs); awaiting pod test.
 
 | Phase | Scope | Done when |
 |---|---|---|

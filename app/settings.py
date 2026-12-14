@@ -20,6 +20,7 @@ OLLAMA_MODELS = ROOT / "ollama"
 HF_HOME = ROOT / "hf-cache"
 LOGS = STATE / "logs"
 JOB_LOGS = LOGS / "jobs"
+DEPLOY_LOGS = LOGS / "deploy"
 DB_PATH = STATE / "app.db"
 SETTINGS_FILE = STATE / "settings.json"
 BIN_DIR = STATE / "bin"
@@ -37,6 +38,7 @@ DEFAULTS = {
     "vllm_python": "3.12",
     "tabby_python": "3.11",
     "llamacpp_ref": "",      # empty = master
+    "ollama_context_length": "8192",
 }
 VALIDATORS = {
     "vllm_version": re.compile(r"^[\w.+\-]*$"),
@@ -44,13 +46,14 @@ VALIDATORS = {
     "tabby_python": re.compile(r"^3\.\d{1,2}$"),
     "llamacpp_ref": re.compile(r"^[\w.\-/]*$"),
     "hf_token": re.compile(r"^[\w\-]*$"),
+    "ollama_context_length": re.compile(r"^\d{0,7}$"),
 }
 
 _lock = threading.RLock()
 
 
 def ensure_dirs() -> None:
-    for p in (STATE, ENGINES, MODELS, OLLAMA_MODELS, HF_HOME, LOGS, JOB_LOGS, BIN_DIR):
+    for p in (STATE, ENGINES, MODELS, OLLAMA_MODELS, HF_HOME, LOGS, JOB_LOGS, DEPLOY_LOGS, BIN_DIR):
         p.mkdir(parents=True, exist_ok=True)
 
 
