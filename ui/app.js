@@ -720,6 +720,9 @@ function serveFormHtml() {
     <div class="field"><span class="small muted">Engine</span><div><div class="segmented" style="margin:6px 0 0">${engButtons}</div></div></div>
     ${meta.installed ? "" : `<div class="warn-box">${esc(meta.title || sel.engine)} is not installed. <a href="#install">Install it</a> first.</div>`}
     ${meta.note ? `<div class="info-box">${esc(meta.note)}</div>` : ""}
+    ${sel.engine === "ollama" && src.kind === "local" ? `<div class="warn-box">Ollama first <b>imports</b> this GGUF into its own storage. That copies the file
+      (≈${fmtBytes(src.ollama_copy_bytes)} extra disk) and takes a few minutes. <b>llama.cpp</b> serves the same file directly, with no copy.
+      Brand-new architectures are often supported by llama.cpp before Ollama.</div>` : ""}
     <label class="field"><span>Served name (what clients send as <code>model</code>)</span><input id="sv-name" value="${esc(src.served_name)}"></label>
     <div class="grid two" style="gap:0 18px">${fields}</div>
     ${g ? `<p class="small muted">GPU right now: ${fmtBytes(g.mem_used)} used of ${fmtBytes(g.mem_total)} (${esc(g.name)}).</p>` : ""}

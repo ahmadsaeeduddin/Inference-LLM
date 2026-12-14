@@ -27,7 +27,7 @@ from . import catalog, db, downloads, ollama_daemon, system
 from .engines import ENGINES
 from .errors import ConflictError, NotFoundError, UserError
 from .jobs import clean_line
-from .settings import DEPLOY_LOGS, OLLAMA_PORT, STATE, subprocess_env
+from .settings import DEPLOY_LOGS, OLLAMA_MODELS as OLLAMA_MODELS_DIR, OLLAMA_PORT, STATE, subprocess_env
 
 ACTIVE = ("starting", "ready", "stopping")
 PORT_RANGE = range(9001, 9100)
@@ -37,6 +37,16 @@ _ERR_RE = re.compile(r"(error|exception|out of memory|traceback|failed|cannot|un
 
 FIELDS = ("id", "engine", "source_kind", "source_id", "served_name", "title", "model_path", "options", "port",
           "status", "pid", "created", "started", "ready", "stopped", "exit_code", "error", "command", "restarts")
+
+
+def ollama_name(dep) -> str:
+    """Model name inside the Ollama daemon: the pulled name, or the name a downloaded GGUF was imported as."""
+    return (dep.options or {}).get("ollama_name") or dep.source_id
+
+
+def _same_ollama_model(a: str, b: str) -> bool:
+    norm = lambda n: n if ":" in n.split("/")[-1] else f"{n}:latest"  # noqa: E731
+    return norm(a) == norm(b)
 
 
 class Deployment:
@@ -103,6 +113,14 @@ async def list_sources() -> dict:
         path = _model_path(m, d)
         if not path:
             continue
+        engines = list(m.get("engines") or catalog.FORMAT_ENGINES.get(m.get("format"), []))
+        ollama_copy = None
+        if m.get("format") == "gguf" and "ollama" in engines:
+            parts = [f for f in _gguf_files(m, d) if "mmproj" not in f.lower()]
+            if len(parts) > 1:
+                engines.remove("ollama")  # Ollama cannot load split (multi-file) GGUFs
+            else:
+                ollama_copy = m.get("disk_bytes")
         so = copy.deepcopy(m.get("serve_options") or [])
         if not so and m.get("disk_bytes"):
             so = [{"label": "As downloaded", "bytes": m["disk_bytes"]}]
@@ -111,7 +129,7 @@ async def list_sources() -> dict:
         out.append({
             "key": f"local:{m['id']}", "kind": "local", "id": m["id"], "title": m.get("title") or m["id"],
             "label": m.get("label"), "repo": m.get("repo"), "format": m.get("format"),
-            "engines": m.get("engines") or catalog.FORMAT_ENGINES.get(m.get("format"), []),
+            "engines": engines, "ollama_copy_bytes": ollama_copy,
             "path": path, "size": m.get("disk_bytes"), "params": m.get("params"),
             "architecture": m.get("architecture"), "serve_options": so, "served_name": _default_name(m),
         })
@@ -202,7 +220,8 @@ class DeploymentManager:
                 else:
                     self._log(dep, "Panel restarted: re-attached to the running server.")
                     dep._task = asyncio.create_task(self._watch(dep))
-            elif eng and not eng.process and dep.source_id in await ollama_daemon.loaded_models():
+            elif eng and not eng.process and any(_same_ollama_model(ollama_name(dep), n)
+                                                 for n in await ollama_daemon.loaded_models()):
                 dep.status = "ready"
                 dep._task = asyncio.create_task(self._watch(dep))
             else:
@@ -260,6 +279,14 @@ class DeploymentManager:
         name = (served_name or source["served_name"]).strip()
         self._check_name(name)
         opts = eng.validate(options or {}, source)
+        if engine == "ollama" and source["kind"] == "local":
+            need = int(source.get("ollama_copy_bytes") or 0)
+            free = system.disk_usage(OLLAMA_MODELS_DIR)["free"]
+            if need + GB > free:
+                raise UserError(f"Importing into Ollama copies the file: needs ≈{need / GB:.1f} GB free, "
+                                f"only {free / GB:.1f} GB left. Serve it with llama.cpp instead (no copy).")
+            slug = re.sub(r"[^a-z0-9._-]+", "-", name.lower()).strip("-._")[:60] or "model"
+            opts.update(import_from=source["path"], ollama_name=f"illm-{slug}")
         dep = Deployment(id=uuid.uuid4().hex[:8], engine=engine, source_kind=source["kind"], source_id=source["id"],
                          served_name=name, title=f"{source['title']}" + (f" · {source['label']}" if source.get("label") else ""),
                          model_path=source.get("path"), options=opts, status="stopped", created=time.time())
@@ -279,6 +306,10 @@ class DeploymentManager:
             raise UserError("The model files are gone (deleted?). Remove this deployment.")
         self._check_name(dep.served_name, exclude=dep.id)
         self._precheck(dep)
+        if dep.engine == "ollama" and dep.source_kind == "local" and not dep.options.get("import_from"):
+            # deployments created before GGUF import existed: fill in the import settings
+            slug = re.sub(r"[^a-z0-9._-]+", "-", dep.served_name.lower()).strip("-._")[:60] or "model"
+            dep.options = {**dep.options, "import_from": dep.model_path, "ollama_name": f"illm-{slug}"}
         dep.restarts += 1
         await self._launch(dep)
         return dep.to_dict()
@@ -296,7 +327,7 @@ class DeploymentManager:
             await asyncio.to_thread(self._kill_sync, dep)
         else:
             try:
-                await ollama_daemon.unload(dep.source_id)
+                await ollama_daemon.unload(ollama_name(dep))
             except Exception:  # noqa: BLE001
                 pass
         self._mark_stopped(dep)
@@ -306,6 +337,13 @@ class DeploymentManager:
         dep = self.get(dep_id)
         if dep.status in ACTIVE:
             raise ConflictError("Stop the deployment before removing it")
+        if dep.engine == "ollama" and dep.options.get("import_from"):
+            still_used = any(d.id != dep.id and ollama_name(d) == ollama_name(dep) for d in self.deps.values())
+            if not still_used:
+                try:
+                    await ollama_daemon.delete_model(ollama_name(dep))  # frees the imported copy
+                except Exception:  # noqa: BLE001
+                    pass
         db.execute("DELETE FROM deployments WHERE id=?", (dep.id,))
         self.deps.pop(dep.id, None)
         for p in (dep.log_path, STATE / "tabby-configs" / f"{dep.id}.yml"):
@@ -388,8 +426,8 @@ class DeploymentManager:
                 raise UserError(dep.error) from e
             dep.pid = dep._proc.pid
         else:
-            dep.port, dep.command, dep.pid = OLLAMA_PORT, ["ollama", "load", dep.source_id], None
-            self._log(dep, f"===== Loading '{dep.source_id}' into the Ollama daemon")
+            dep.port, dep.command, dep.pid = OLLAMA_PORT, ["ollama", "load", ollama_name(dep)], None
+            self._log(dep, f"===== Serving '{ollama_name(dep)}' with the Ollama daemon as '{dep.served_name}'")
         self._save(dep)
         dep._task = asyncio.create_task(self._watch(dep))
 
@@ -425,7 +463,13 @@ class DeploymentManager:
             if not eng.process:
                 if dep.status == "starting":
                     try:
-                        await ollama_daemon.load(dep.source_id)
+                        if dep.options.get("import_from"):
+                            await ollama_daemon.import_gguf(ollama_name(dep), dep.options["import_from"],
+                                                            dep.log_path, lambda msg: self._log(dep, msg))
+                        self._log(dep, f"Loading '{ollama_name(dep)}' into GPU memory…")
+                        await ollama_daemon.load(ollama_name(dep))
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as e:  # noqa: BLE001
                         dep.status, dep.error = "failed", str(e)
                         self._log(dep, f"Failed: {e}")

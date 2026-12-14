@@ -17,4 +17,5 @@ class Ollama(Engine):
         return ollama_daemon.installed()
 
     def upstream(self, dep):
-        return f"http://127.0.0.1:{OLLAMA_PORT}", dep.source_id
+        name = (dep.options or {}).get("ollama_name") or dep.source_id
+        return f"http://127.0.0.1:{OLLAMA_PORT}", name

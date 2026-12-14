@@ -214,3 +214,39 @@ async def loaded_models() -> list[str]:
             return [m.get("name") or m.get("model") for m in (r.json().get("models") or [])]
     except (httpx.HTTPError, ValueError):
         return []
+
+
+async def has_model(name: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.post(f"{BASE}/api/show", json={"model": name, "name": name})
+            return r.status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+async def import_gguf(name: str, gguf_path: str, log_path, log) -> None:
+    """Import a downloaded GGUF into Ollama (`ollama create`). This copies the file into Ollama's store."""
+    await ensure_running(force=True, restart_if_changed=True)
+    if await has_model(name):
+        log(f"'{name}' was already imported into Ollama; reusing it.")
+        return
+    mf_dir = STATE / "ollama-modelfiles"
+    mf_dir.mkdir(parents=True, exist_ok=True)
+    modelfile = mf_dir / f"{name}.Modelfile"
+    modelfile.write_text(f"FROM {gguf_path}\n", encoding="utf-8")
+    log(f"Importing {gguf_path} into Ollama as '{name}' (copies the file; can take a few minutes)…")
+    env = subprocess_env({"OLLAMA_HOST": f"127.0.0.1:{OLLAMA_PORT}"})
+    with open(log_path, "ab") as logf:
+        proc = await asyncio.create_subprocess_exec(str(BIN), "create", name, "-f", str(modelfile), env=env,
+                                                    stdout=logf, stderr=asyncio.subprocess.STDOUT,
+                                                    stdin=asyncio.subprocess.DEVNULL)
+        try:
+            rc = await proc.wait()
+        except asyncio.CancelledError:
+            proc.kill()
+            raise
+    if rc != 0:
+        raise RuntimeError(f"`ollama create` failed (exit code {rc}). This model's architecture may not be "
+                           "supported by Ollama yet: serve the GGUF with llama.cpp instead.")
+    log("Import finished.")
