@@ -1,0 +1,23 @@
+# Curated models shown in the Model Library.
+# Only `repo` is required: the panel reads each repo from Hugging Face to detect
+# its format, size, compatible engines and whether it fits the GPU.
+# Any other repo can be opened from the search box without editing this file.
+
+groups:
+  - name: Target models (abliterated Qwen)
+    description: Uncensored fine-tunes from your notes. The panel checks each repo exists when it loads.
+    models:
+      - repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated
+        notes: Full BF16 weights for vLLM. On 48 GB cards, serve with FP8 (on the fly).
+      - repo: 0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF
+        notes: GGUF quants for llama.cpp / Ollama. Q4_K_M suits 32 GB cards, Q8_0 suits 48 GB.
+      - repo: HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive
+        notes: 35B mixture-of-experts (3B active). Format is detected automatically.
+
+  - name: Small test models
+    description: Tiny models (≈0.5–1.5 GB) for checking downloads and engines quickly.
+    models:
+      - repo: Qwen/Qwen3-0.6B
+        notes: Safetensors, for vLLM.
+      - repo: unsloth/Qwen3-0.6B-GGUF
+        notes: GGUF, for llama.cpp / Ollama.
