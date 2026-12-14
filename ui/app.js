@@ -401,9 +401,9 @@ function ollamaPanel() {
 async function openRepo(repoText) {
   const repo = (repoText || "").trim();
   if (!repo) return toast("Enter a repo id like owner/model-name", "bad");
-  state.modalRepo = repo;
   openModal(`<div class="modal-head"><h2 class="mono">${esc(repo)}</h2><button class="btn ghost" data-action="close-modal">Close</button></div>
     <div class="loading">Reading repo from Hugging Face…</div>`, "wide");
+  state.modalRepo = repo; // set after openModal(), which resets modal state
   await refreshRepoModal();
 }
 
