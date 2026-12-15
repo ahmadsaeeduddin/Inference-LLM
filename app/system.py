@@ -94,8 +94,78 @@ def pod_info() -> dict:
     }
 
 
-def summary() -> dict:
+def _read(path: str) -> str | None:
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _stat_value(path: str, key: str) -> int:
+    text = _read(path) or ""
+    for line in text.splitlines():
+        k, _, v = line.partition(" ")
+        if k == key and v.strip().isdigit():
+            return int(v)
+    return 0
+
+
+def ram_info() -> dict:
+    """RAM of this pod, not of the whole host.
+
+    Inside a container /proc/meminfo (what psutil reads) shows the host machine,
+    which RunPod shares between many pods. The pod's real limit and usage live in
+    its cgroup. "used" matches `docker stats`: usage minus reclaimable file cache.
+    """
     vm = psutil.virtual_memory()
+    host = {"total": vm.total, "used": vm.total - vm.available, "scope": "host"}
+    if os.name == "nt":
+        return host
+    # cgroup v2
+    limit = _read("/sys/fs/cgroup/memory.max")
+    usage = _read("/sys/fs/cgroup/memory.current")
+    cache = _stat_value("/sys/fs/cgroup/memory.stat", "inactive_file")
+    if limit is None:  # cgroup v1
+        limit = _read("/sys/fs/cgroup/memory/memory.limit_in_bytes")
+        usage = _read("/sys/fs/cgroup/memory/memory.usage_in_bytes")
+        cache = _stat_value("/sys/fs/cgroup/memory/memory.stat", "total_inactive_file")
+    if not (limit and limit.isdigit() and usage and usage.isdigit()):
+        return host  # no limit set ("max") or no cgroup files
+    total = int(limit)
+    if total <= 0 or total >= vm.total:  # v1 reports a huge number when unlimited
+        return host
+    used = max(0, int(usage) - cache)
+    return {"total": total, "used": min(used, total), "scope": "pod"}
+
+
+def cpu_info() -> dict:
+    """CPUs this pod may use: cgroup quota, else CPU affinity, else host count."""
+    host = psutil.cpu_count() or 0
+    quota = None
+    v2 = _read("/sys/fs/cgroup/cpu.max")  # "200000 100000" or "max 100000"
+    if v2:
+        q, _, p = v2.partition(" ")
+        if q.isdigit() and p.isdigit() and int(p) > 0:
+            quota = int(q) / int(p)
+    else:
+        q = _read("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+        p = _read("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+        if q and p and q.lstrip("-").isdigit() and p.isdigit() and int(q) > 0 and int(p) > 0:
+            quota = int(q) / int(p)
+    if quota:
+        return {"count": max(1, round(quota)), "host": host, "scope": "pod"}
+    try:
+        n = len(os.sched_getaffinity(0))
+        if n and n < host:
+            return {"count": n, "host": host, "scope": "pod"}
+    except (AttributeError, OSError):
+        pass
+    return {"count": host, "host": host, "scope": "host"}
+
+
+def summary() -> dict:
+    cpu = cpu_info()
     disks = [disk_usage(ROOT)]
     if os.name != "nt":
         container = disk_usage("/")
@@ -107,8 +177,9 @@ def summary() -> dict:
         "gpu": gpu_info(),
         "disks": disks,
         "models_disk": disk_usage(MODELS),
-        "ram": {"total": vm.total, "used": vm.total - vm.available},
-        "cpu_count": psutil.cpu_count(),
+        "ram": ram_info(),
+        "cpu_count": cpu["count"],
+        "cpu": cpu,
         "pod": pod_info(),
         "root": str(ROOT),
         "time": time.time(),
