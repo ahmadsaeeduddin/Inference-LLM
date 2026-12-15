@@ -916,7 +916,7 @@ async function pgSend() {
   state.pgAbort = ctrl;
   setPgBusy(true);
   const t0 = performance.now();
-  let tFirst = null, usage = null, pieces = 0, raf = null;
+  let tFirst = null, usage = null, pieces = 0, raf = null, finish = null;
   const schedule = () => { if (!raf) raf = requestAnimationFrame(() => { raf = null; updateMsg(idx); }); };
   try {
     const res = await fetch("/v1/chat/completions", {
@@ -948,6 +948,7 @@ async function pgSend() {
         if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
         if (j.usage) usage = j.usage;
         const delta = (j.choices && j.choices[0] && j.choices[0].delta) || {};
+        if (j.choices && j.choices[0] && j.choices[0].finish_reason) finish = j.choices[0].finish_reason;
         const r = delta.reasoning_content || delta.reasoning || "";
         const c = delta.content || "";
         if (r || c) {
@@ -967,6 +968,12 @@ async function pgSend() {
   const genSec = tFirst ? (tEnd - tFirst) / 1000 : 0;
   const outTok = usage && usage.completion_tokens != null ? usage.completion_tokens : pieces;
   msg.streaming = false;
+  if (!msg.error && finish && finish !== "length" && !splitThink(msg).answer && msg.reasoning.trim()) {
+    // finished with only "thinking": the reasoning parser is on for a model that doesn't think
+    msg.content = msg.reasoning;
+    msg.reasoning = "";
+    msg.note = "The engine labelled this whole answer as thinking. This model doesn't think: serve it again with Reasoning parser = None.";
+  }
   msg.stats = {
     ttft: tFirst ? (tFirst - t0) / 1000 : null, total: (tEnd - t0) / 1000,
     prompt: usage ? usage.prompt_tokens : null, completion: usage ? usage.completion_tokens : null,

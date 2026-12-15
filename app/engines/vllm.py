@@ -26,7 +26,8 @@ class VLLM(Engine):
         {"key": "tensor_parallel_size", "label": "GPUs to split across", "type": "int", "default": 1, "min": 1, "max": 8},
         {"key": "reasoning_parser", "label": "Reasoning parser", "type": "select", "default": "",
          "choices": [["", "None"], ["qwen3", "qwen3 (Qwen thinking models)"], ["deepseek_r1", "deepseek_r1"]],
-         "help": "Moves <think>…</think> into a separate reasoning field."},
+         "help": "Only for models that think (Qwen3, QwQ, '-Thinking' models). Leave it off for '-Instruct' models, "
+                 "or their whole answer shows up as Thinking."},
         {"key": "tool_call_parser", "label": "Tool calling", "type": "select", "default": "",
          "choices": [["", "Off"], ["hermes", "hermes (Qwen 2.5/3)"], ["qwen3_coder", "qwen3_coder"],
                      ["llama3_json", "llama3_json"], ["mistral", "mistral"]]},
@@ -63,7 +64,10 @@ class VLLM(Engine):
             free_frac = 1 - g0.get("mem_used", 0) / g0["mem_total"]
             opts["gpu_memory_utilization"] = round(max(0.1, min(0.9, free_frac - 0.04)), 2)
         hint = f"{source.get('architecture') or ''} {source.get('title') or ''}".lower()
-        if "qwen3" in hint or "qwq" in hint:
+        name = f"{source.get('title') or ''} {source.get('repo') or ''}".lower()
+        # Qwen3 "Instruct" models (2507, VL-Instruct) never think: with the parser on, the whole answer
+        # would be filed as reasoning. Hybrid Qwen3 and "Thinking" models do think.
+        if ("qwen3" in hint or "qwq" in hint) and "instruct" not in name:
             opts["reasoning_parser"] = "qwen3"
         return opts
 
