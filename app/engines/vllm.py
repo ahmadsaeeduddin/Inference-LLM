@@ -25,7 +25,8 @@ class VLLM(Engine):
         {"key": "max_num_seqs", "label": "Max concurrent requests", "type": "int", "default": 64, "min": 1, "max": 1024},
         {"key": "tensor_parallel_size", "label": "GPUs to split across", "type": "int", "default": 1, "min": 1, "max": 8},
         {"key": "reasoning_parser", "label": "Reasoning parser", "type": "select", "default": "",
-         "choices": [["", "None"], ["qwen3", "qwen3 (Qwen thinking models)"], ["deepseek_r1", "deepseek_r1"]],
+         "choices": [["", "None"], ["qwen3", "qwen3 (Qwen thinking models)"], ["glm45", "glm45 (GLM thinking models)"],
+                     ["deepseek_r1", "deepseek_r1"]],
          "help": "Only for models that think (Qwen3, QwQ, '-Thinking' models). Leave it off for '-Instruct' models, "
                  "or their whole answer shows up as Thinking."},
         {"key": "tool_call_parser", "label": "Tool calling", "type": "select", "default": "",
@@ -69,6 +70,8 @@ class VLLM(Engine):
         # would be filed as reasoning. Hybrid Qwen3 and "Thinking" models do think.
         if ("qwen3" in hint or "qwq" in hint) and "instruct" not in name:
             opts["reasoning_parser"] = "qwen3"
+        elif "glm" in name and "thinking" in name:
+            opts["reasoning_parser"] = "glm45"
         return opts
 
     def validate(self, opts: dict, source: dict) -> dict:

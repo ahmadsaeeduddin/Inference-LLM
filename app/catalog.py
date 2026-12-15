@@ -126,7 +126,7 @@ def _dir(name: str) -> str:
 def _weights_variant(vid: str, fmt: str, dtype: str, scope: list[tuple[str, int]], include: list[str] | None,
                      exclude: list[str], prefix: str = "") -> dict:
     """A Hugging Face weights download (safetensors/.bin family, served by vLLM)."""
-    st = [(n, s) for n, s in scope if n.endswith(".safetensors")]
+    st = [(n, s) for n, s in scope if n.endswith(".safetensors") and not _ignored(n, exclude)]
     bins = [(n, s) for n, s in scope if re.search(r"(^|/)(pytorch_model|model)[\w\-.]*\.bin$", n)]
     wbytes = sum(s for _, s in st) or sum(s for _, s in bins)
     size = sum(s for n, s in scope if not _ignored(n, exclude))
@@ -248,6 +248,12 @@ def _inspect(repo: str, revision: str | None) -> dict:
     in_sub = lambda n: any(n.startswith(d + "/") for d in sub_models)  # noqa: E731
     main_files = [(n, s) for n, s in files if not in_sub(n)]
     main_st = [(n, s) for n, s in main_files if n.endswith(".safetensors")]
+    # Mistral repos often hold the model twice: Hugging Face shards + Mistral-format consolidated.safetensors.
+    # vLLM loads the Hugging Face copy, so skip the duplicate (halves the download).
+    dup_mistral = "config.json" in names and any(not _dir(n) and n.startswith("consolidated") for n, _ in main_st) \
+        and any(not n.startswith("consolidated") for n, _ in main_st)
+    if dup_mistral:
+        main_st = [(n, s) for n, s in main_st if not n.startswith("consolidated")]
     bin_files = [(n, s) for n, s in main_files if re.search(r"(^|/)(pytorch_model|model)[\w\-.]*\.bin$", n)]
 
     if qm in ("exl2", "exl3") or "exl2" in lname or "exl3" in lname:
@@ -298,7 +304,8 @@ def _inspect(repo: str, revision: str | None) -> dict:
         if not variants:
             warnings.append("EXL repo but no weights on main and no '<n>bpw' branches were found.")
     elif fmt in ("pytorch",) or main_st:
-        exclude = list(WEIGHT_IGNORE) + (["*.bin"] if main_st else []) + [f"{d}/*" for d in sub_models]
+        exclude = list(WEIGHT_IGNORE) + (["*.bin"] if main_st else []) + [f"{d}/*" for d in sub_models] \
+            + (["consolidated*.safetensors", "params.json"] if dup_mistral else [])
         variants.append(_weights_variant("full", fmt, dtype, main_files, None, exclude))
 
     for d in sub_models:

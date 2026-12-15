@@ -24,8 +24,8 @@ groups:
       - repo: unsloth/Qwen3-0.6B-GGUF
         notes: GGUF, for llama.cpp / Ollama.
 
-  - name: Vision models (image input)
-    description: These read images and answer about them. Use the Playground's image button to test. A "Vision" badge marks them.
+  - name: "Vision · Qwen-VL"
+    description: Image + text input, text output. These read images and answer about them in text (they never generate images). Test with the Playground's Image button; a "Vision" badge marks them.
     models:
       - repo: Qwen/Qwen2.5-VL-3B-Instruct
         notes: Small vision test model (≈7.5 GB), for vLLM. Quick check that image input works.
@@ -41,5 +41,39 @@ groups:
         notes: GGUF for llama.cpp. Download one quant AND the mmproj file; the Serve form then turns image input on by itself.
       - repo: unsloth/Qwen3-VL-8B-Instruct-GGUF
         notes: Qwen3-VL 8B as GGUF for llama.cpp. Download a quant plus the mmproj file.
+
+  - name: "Vision · Gemma 3 (Google)"
+    description: Image + text input, text output. Google's official repos are gated (accept the license on huggingface.co and add your HF token in Settings); the ggml-org GGUF copies are not.
+    models:
+      - repo: google/gemma-3-27b-it
+        notes: Full BF16 (≈55 GB) for vLLM. On a 48 GB card, serve with FP8 on the fly. Gated.
+      - repo: RedHatAI/gemma-3-27b-it-FP8-dynamic
+        notes: Gemma 3 27B pre-quantized to FP8 (≈29 GB), for vLLM. Best Gemma choice for 48 GB cards.
+      - repo: google/gemma-3-12b-it
+        notes: Full BF16 (≈24 GB) for vLLM. Fits 32 GB and 48 GB cards. Gated.
+      - repo: ggml-org/gemma-3-27b-it-GGUF
+        notes: GGUF for llama.cpp. Download one quant (Q4_K_M ≈ 17 GB) AND the mmproj file.
+      - repo: ggml-org/gemma-3-12b-it-GGUF
+        notes: GGUF for llama.cpp. Download one quant AND the mmproj file.
       - repo: ggml-org/gemma-3-4b-it-GGUF
-        notes: Google Gemma 3 4B as GGUF (small, good at images). Download a quant plus the mmproj file.
+        notes: Small Gemma 3 4B as GGUF. Quick vision test. Download a quant plus the mmproj file.
+
+  - name: "Vision · Mistral"
+    description: Image + text input, text output. Apache 2.0 license.
+    models:
+      - repo: mistralai/Mistral-Small-3.1-24B-Instruct-2503
+        notes: Full BF16 (≈48 GB) for vLLM. On a 48 GB card, serve with FP8 on the fly. The duplicate Mistral-format file is skipped automatically.
+      - repo: RedHatAI/Mistral-Small-3.1-24B-Instruct-2503-FP8-dynamic
+        notes: Mistral Small 3.1 pre-quantized to FP8 (≈25 GB), for vLLM. Fits 32 GB and 48 GB cards.
+      - repo: unsloth/Mistral-Small-3.2-24B-Instruct-2506-GGUF
+        notes: Newer Mistral Small 3.2 as GGUF for llama.cpp. Download one quant AND the mmproj file.
+
+  - name: "Vision · GLM (Zhipu / Z.ai)"
+    description: Image + text input, text output. Strong at reasoning about images; the "Thinking" models think before answering.
+    models:
+      - repo: zai-org/GLM-4.1V-9B-Thinking
+        notes: 9B vision reasoning model (≈20 GB BF16), for vLLM. Needs a recent vLLM; reasoning parser glm45 is pre-selected.
+      - repo: zai-org/GLM-4.6V-Flash
+        notes: Newer 9B GLM vision model, for vLLM. Needs a very recent vLLM (reinstall vLLM if it fails to load).
+      - repo: zai-org/GLM-4.5V-FP8
+        notes: 106B mixture-of-experts flagship in FP8 (≈108 GB). Too big for one 48 GB card; listed for multi-GPU pods.
