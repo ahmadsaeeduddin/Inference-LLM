@@ -1,5 +1,10 @@
 # Inference-LLM
 
+<p align="center">
+  <img src="docs/showcase/showcase.gif" alt="Inference-LLM in 40 seconds: one-command setup, engine install, model library with VRAM fit, serving, a vision chat in the Playground, metrics, and the OpenAI-compatible endpoint" width="100%">
+</p>
+<p align="center"><sub>40-second tour. For full quality, open <a href="docs/showcase/index.html"><code>docs/showcase/index.html</code></a> in a browser (Space pauses, ← → jump between scenes). The data shown is sample data.</sub></p>
+
 **Instant local LLM control for your GPU pod.** Run one command on a fresh GPU machine and get a web
 control panel for the rest: install inference engines, download models, serve them, chat with them,
 and share an OpenAI-compatible endpoint. Every request is logged and charted.
@@ -108,6 +113,8 @@ bash Inference-LLM/setup.sh
 This path is less tested than RunPod. Please open an issue if a step fails on your setup.
 
 ## Typical workflow
+
+![The model library: search Hugging Face, see the format and size of each model and whether it fits your GPU, then download](docs/showcase/poster.png)
 
 1. **Engines** → install vLLM and/or llama.cpp, Ollama, TabbyAPI. Each one installs in the background with a live log.
 2. **Models** → pick from the catalog or search Hugging Face. Choose a variant (FP8, GGUF quant, …) and download it. Progress survives page reloads.

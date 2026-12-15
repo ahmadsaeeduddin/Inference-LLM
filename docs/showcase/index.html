@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inference LLM — showcase</title>
+<style>
+  :root {
+    --bg: #fbfcf8; --panel: #fff; --panel-2: #f0f2eb; --border: #d9ddd0;
+    --text: #172016; --muted: #586251; --accent: #415816;
+    --ok: #35622e; --warn: #84590f; --bad: #a1322f;
+    --display: "Baskervville", Georgia, "Times New Roman", serif;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #e9ece3; overflow: hidden; }
+  #stage {
+    position: absolute; left: 0; top: 0; width: 1280px; height: 720px; overflow: hidden;
+    transform-origin: 0 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 var(--sans);
+  }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--muted); }
+  .small { font-size: 12.5px; }
+  [data-scene], .scene, .term, .win { visibility: hidden; opacity: 0; }
+
+  /* background */
+  .waves { position: absolute; left: 0; bottom: 0; width: 1280px; height: 300px; }
+
+  /* left copy column */
+  .copy { position: absolute; left: 72px; top: 158px; width: 404px; }
+  .kicker { display: flex; align-items: center; gap: 12px; font: 600 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+  .kicker::before { content: ""; width: 26px; height: 2px; background: var(--accent); }
+  .copy h2 { margin: 20px 0 20px; font: 400 54px/1.02 var(--display); letter-spacing: -.045em; color: #11170f; }
+  .copy p { margin: 0; font-size: 17px; line-height: 1.55; color: var(--muted); }
+
+  /* brand */
+  .brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 650; letter-spacing: -.075em; color: #131a11; }
+  .brand i { display: inline-block; border-radius: 50%; transform: rotate(-32deg); background: repeating-linear-gradient(0deg, #455b22 0 3px, transparent 3px 5px); }
+  .brand span { align-self: flex-start; font: 9px/1 var(--mono); letter-spacing: .02em; margin-top: 6px; }
+
+  /* app window */
+  .win, .term {
+    position: absolute; left: 524px; top: 66px; width: 700px; height: 566px; border-radius: 18px; overflow: hidden;
+    box-shadow: 0 34px 70px -28px #1b2a1440, 0 2px 8px #1b2a140f;
+  }
+  .win { background: var(--panel); border: 1px solid var(--border); }
+  .chrome { height: 38px; display: flex; align-items: center; gap: 7px; padding: 0 14px; background: #f4f6ef; border-bottom: 1px solid var(--border); }
+  .chrome b { width: 10px; height: 10px; border-radius: 50%; background: #d6dacd; }
+  .url { margin-left: 18px; flex: 1; max-width: 360px; height: 22px; border-radius: 11px; background: #fff; border: 1px solid var(--border); font: 11px/20px var(--mono); color: var(--muted); padding: 0 12px; }
+  .mast { height: 52px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; border-bottom: 1px solid var(--border); }
+  .mast .brand { font-size: 19px; }
+  .mast .brand i { width: 18px; height: 18px; }
+  .nav { display: flex; gap: 14px; font-size: 11.5px; font-weight: 600; }
+  .nav span { padding: 4px 1px; color: var(--text); }
+  .nav span.on { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; color: var(--accent); }
+  .pane { position: absolute; left: 0; right: 0; top: 91px; bottom: 0; padding: 20px 24px; }
+  .pane-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 14px; }
+  .pane-head h3 { margin: 0; font: 400 30px/1.1 var(--display); letter-spacing: -.04em; }
+
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 20px; font-size: 11.5px; font-weight: 600; border: 1px solid; white-space: nowrap; line-height: 1.5; }
+  .chip.ok { background: #e9f1e2; color: var(--ok); border-color: #c8dbb9; }
+  .chip.warn { background: #f7efdf; color: var(--warn); border-color: #e8d6ae; }
+  .chip.bad { background: #f6e4e2; color: var(--bad); border-color: #e7c3bf; }
+  .chip.neutral { background: var(--panel-2); color: var(--muted); border-color: var(--border); }
+  .chip.busy { background: #eef2e4; color: var(--accent); border-color: #cdd7b6; }
+  .chip.vision { background: #edf1f8; color: #34507e; border-color: #cfd9ea; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 14px; border-radius: 20px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .bar { height: 6px; border-radius: 3px; background: #e7eadf; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--accent); }
+
+  /* terminal */
+  .term { background: #1c251f; border: 1px solid #2c3a30; color: #d6e0cb; }
+  .term .chrome { background: #243028; border-color: #2f3d33; }
+  .term .chrome b { background: #3d4c41; }
+  .term .url { background: #1c251f; border-color: #344338; color: #8ea383; }
+  .term pre { margin: 0; padding: 22px 24px; font: 14px/1.65 var(--mono); white-space: pre-wrap; }
+  .term .p { color: #a4c86d; }
+  .term .hi { color: #f1f5ea; font-weight: 600; }
+  .term .dim { color: #8ea383; }
+  .term .lnk { color: #b8d58a; text-decoration: underline; text-underline-offset: 3px; }
+  .caret { display: inline-block; width: 8px; height: 1.05em; vertical-align: -2px; background: currentColor; margin-left: 1px; }
+
+  /* engines */
+  .eng-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .eng { border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; height: 132px; display: flex; flex-direction: column; }
+  .eng-top { display: flex; justify-content: space-between; align-items: center; }
+  .eng-top b { font: 400 24px/1.1 var(--display); letter-spacing: -.035em; }
+  .eng .desc { margin: 4px 0 auto; }
+  .loglive { margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: #1c251f; color: #b8d58a; font: 12.5px/1.5 var(--mono); height: 44px; }
+
+  /* library */
+  .search { display: flex; align-items: center; gap: 10px; height: 40px; border: 1px solid var(--border); border-radius: 22px; padding: 0 16px; font-size: 14px; }
+  .search .mag { color: var(--muted); font-size: 15px; }
+  .filters { display: flex; gap: 8px; margin: 12px 0 10px; }
+  .rows { border-top: 1px solid var(--border); }
+  .lrow { display: grid; grid-template-columns: 1fr 70px 64px 84px 112px; align-items: center; gap: 10px; padding: 11px 2px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+  .lrow .nm { font-weight: 600; font-size: 13px; }
+  .lrow .nm span { color: var(--muted); font-weight: 500; }
+  .lrow .tags { display: flex; gap: 5px; margin-top: 4px; }
+  .lrow .tags .chip { font-size: 10.5px; padding: 0 7px; }
+  .lrow .act { position: relative; height: 30px; }
+  .lrow .act > * { position: absolute; left: 0; top: 50%; transform: translateY(-50%); }
+  .dl { width: 108px; }
+  .dl .pct { font: 11px var(--mono); color: var(--muted); margin-top: 3px; }
+
+  /* serve */
+  .field { margin-bottom: 13px; }
+  .field label { display: block; font-size: 11.5px; font-weight: 600; color: var(--muted); margin-bottom: 5px; text-transform: uppercase; letter-spacing: .06em; }
+  .box { display: flex; align-items: center; gap: 8px; height: 38px; border: 1px solid var(--border); border-radius: 10px; padding: 0 12px; font-size: 13px; background: #fff; }
+  .seg { display: flex; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; height: 38px; }
+  .seg span { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; font-weight: 600; border-right: 1px solid var(--border); color: var(--muted); }
+  .seg span:last-child { border: 0; }
+  .seg span.on { background: var(--accent); color: #fff; }
+  .opts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .opts .box { font-family: var(--mono); font-size: 12.5px; }
+  .go { display: flex; align-items: center; gap: 12px; margin: 4px 0 12px; }
+  .elog { padding: 12px 16px; border-radius: 12px; background: #1c251f; color: #cfdac3; font: 12px/1.6 var(--mono); height: 122px; }
+  .elog div { white-space: nowrap; }
+  .elog .g { color: #a4c86d; }
+
+  /* chat */
+  .chat-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+  .chat-head h3 { margin: 0 auto 0 0; font: 400 30px/1.1 var(--display); letter-spacing: -.04em; }
+  .msgs { position: relative; height: 330px; }
+  .umsg { position: absolute; right: 0; top: 0; width: 236px; padding: 10px; border-radius: 16px 16px 4px 16px; background: var(--panel-2); }
+  .umsg svg { display: block; width: 216px; height: 140px; border-radius: 10px; }
+  .umsg p { margin: 8px 4px 2px; font-size: 13.5px; }
+  .amsg { position: absolute; left: 0; top: 196px; width: 470px; display: flex; gap: 10px; }
+  .amsg .av { flex: none; width: 26px; height: 26px; border-radius: 50%; background: repeating-linear-gradient(-32deg, #455b22 0 3px, #dfe6d0 3px 5px); }
+  .amsg .tx { font-size: 14px; line-height: 1.55; }
+  .stats { margin-top: 8px; font: 11.5px var(--mono); color: var(--muted); }
+  .dots { display: inline-flex; gap: 4px; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .composer { position: absolute; left: 24px; right: 24px; bottom: 20px; height: 44px; border: 1px solid var(--border); border-radius: 22px; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 18px; color: var(--muted); font-size: 13.5px; }
+  .composer .btn:first-of-type { margin-left: auto; }
+
+  /* metrics */
+  .ranges { display: flex; gap: 6px; }
+  .ranges .chip { font-size: 11px; }
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+  .tile { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px; }
+  .tile .k { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .tile .v { font: 400 30px/1.15 var(--display); letter-spacing: -.03em; margin-top: 2px; }
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .chart { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 6px; }
+  .chart .t { font-size: 12px; font-weight: 600; }
+  .chart .t span { font-weight: 500; color: var(--muted); }
+  .chart svg { display: block; width: 100%; height: 228px; }
+  .sample { position: absolute; right: 24px; bottom: 6px; font: 10px var(--mono); color: #8a9482; }
+
+  /* api */
+  .urlrow { display: flex; gap: 8px; margin-bottom: 14px; }
+  .urlrow .box { flex: 1; font-family: var(--mono); font-size: 12.5px; }
+  .served { display: flex; gap: 8px; margin-bottom: 14px; }
+  .code { border-radius: 14px; background: #1c251f; color: #d6e0cb; overflow: hidden; }
+  .code .tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid #2f3d33; }
+  .code .tabs span { padding: 6px 12px; font-size: 12px; color: #8ea383; border-radius: 8px 8px 0 0; }
+  .code .tabs span.on { background: #243028; color: #f1f5ea; }
+  .code pre { margin: 0; padding: 14px 18px; font: 13px/1.65 var(--mono); height: 204px; }
+  .code .k { color: #a4c86d; } .code .s { color: #e8c48d; } .code .c { color: #7f9477; }
+  .toast { position: absolute; right: 24px; bottom: 22px; padding: 9px 16px; border-radius: 12px; background: #172016; color: #fff; font-size: 13px; font-weight: 600; box-shadow: 0 10px 24px #0002; }
+
+  /* cursor */
+  .cursor { position: absolute; left: 0; top: 0; width: 20px; height: 24px; z-index: 5; pointer-events: none; }
+  .ripple { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; border: 2px solid var(--accent); z-index: 4; opacity: 0; }
+
+  /* intro / outro */
+  .scene { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding-bottom: 90px; }
+  .scene .brand { font-size: 30px; }
+  .scene .brand i { width: 28px; height: 28px; }
+  .scene h1 { margin: 26px 0 18px; font: 400 92px/1 var(--display); letter-spacing: -.055em; color: #11170f; }
+  .scene .sub { font-size: 19px; color: var(--muted); max-width: 760px; }
+  .cmd { margin-top: 30px; display: inline-flex; align-items: center; gap: 12px; padding: 14px 24px; border-radius: 30px; background: #1c251f; color: #f1f5ea; font: 17px var(--mono); }
+  .cmd .p { color: #a4c86d; }
+  .targets { display: flex; gap: 10px; margin-top: 22px; }
+  .targets .chip { font-size: 13px; padding: 5px 14px; }
+  .gh { margin-top: 18px; font: 13px var(--mono); color: var(--muted); }
+
+  .progress { position: absolute; left: 0; bottom: 0; height: 3px; width: 0; background: var(--accent); opacity: .55; }
+
+  .hint { position: fixed; right: 14px; bottom: 10px; font: 12px var(--sans); color: #5c6656; }
+</style>
+</head>
+<body>
+<div id="stage" aria-label="Animated showcase of the Inference LLM control panel" role="img">
+
+  <svg class="waves" id="waves" viewBox="0 0 1280 300" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="#e4e9da" d="M0 120 C 180 60 320 150 520 110 S 860 40 1040 90 S 1220 120 1280 80 V300 H0Z"/>
+    <path fill="#d2dbc2" d="M0 180 C 160 130 360 210 560 170 S 900 120 1080 165 S 1230 170 1280 150 V300 H0Z"/>
+    <path fill="#bcc8a7" d="M0 240 C 200 205 380 262 600 232 S 960 200 1120 228 S 1240 236 1280 222 V300 H0Z"/>
+  </svg>
+
+  <!-- 1. intro -->
+  <section class="scene" id="intro">
+    <div class="brand"><i></i>Inference<span>LLM</span></div>
+    <h1>Your GPU pod,<br>under control.</h1>
+    <div class="sub">Install engines, download models, serve, chat, share and monitor — from one browser tab.</div>
+  </section>
+
+  <!-- left copy, one per scene -->
+  <div class="copy" data-scene="setup"><div class="kicker">01 · Bootstrap</div><h2>One command on a fresh pod.</h2><p>Detects your GPU, installs the panel and keeps everything on the volume, so a pod restart loses nothing.</p></div>
+  <div class="copy" data-scene="engines"><div class="kicker">02 · Engines</div><h2>Four engines. Zero conflicts.</h2><p>vLLM, llama.cpp, Ollama and TabbyAPI, each in its own environment, installed from the browser with a live log.</p></div>
+  <div class="copy" data-scene="library"><div class="kicker">03 · Models</div><h2>Any Hugging Face model. Know if it fits.</h2><p>Detects FP8, AWQ, GPTQ, GGUF and EXL2, lists quantized versions and checks the VRAM against your GPU.</p></div>
+  <div class="copy" data-scene="serve"><div class="kicker">04 · Serve</div><h2>From model to endpoint in one click.</h2><p>Pick an engine and keep the smart defaults or tune them. Models keep running while the panel restarts.</p></div>
+  <div class="copy" data-scene="chat"><div class="kicker">05 · Playground</div><h2>Chat with it. Images included.</h2><p>Streamed replies, paste or drop images into vision models, and TTFT and tokens/s on every answer.</p></div>
+  <div class="copy" data-scene="metrics"><div class="kicker">06 · Observability</div><h2>See every request.</h2><p>Built-in logs and charts for latency, throughput, errors, GPU load, VRAM and power. Nothing extra to set up.</p></div>
+  <div class="copy" data-scene="api"><div class="kicker">07 · Share</div><h2>One OpenAI-compatible URL.</h2><p>Every engine behind a single /v1 gateway, routed by model name. Works with any OpenAI SDK, curl or browser app.</p></div>
+
+  <!-- terminal -->
+  <div class="term" id="term">
+    <div class="chrome"><b></b><b></b><b></b><div class="url">root@gpu-pod: /workspace</div></div>
+    <pre id="termtext"></pre>
+  </div>
+
+  <!-- app window -->
+  <div class="win" id="win">
+    <div class="chrome"><b></b><b></b><b></b><div class="url">https://k3x9p2m7q1-7860.proxy.runpod.net</div></div>
+    <div class="mast">
+      <div class="brand"><i></i>Inference<span>LLM</span></div>
+      <div class="nav" id="nav"><span>Overview</span><span>Engines</span><span>Models</span><span>Serve</span><span>Playground</span><span>Metrics</span><span>Endpoints</span></div>
+    </div>
+
+    <!-- engines -->
+    <div class="pane" data-scene="engines">
+      <div class="pane-head"><h3>Engines</h3><span class="muted small">NVIDIA A40 · 48 GB · CUDA 12</span></div>
+      <div class="eng-grid" id="engs"></div>
+      <div class="loglive" id="englog"></div>
+    </div>
+
+    <!-- library -->
+    <div class="pane" data-scene="library">
+      <div class="pane-head"><h3>Model library</h3><span class="muted small">Hugging Face · curated catalog</span></div>
+      <div class="search"><span class="mag">⌕</span><span id="q"></span><span class="caret" id="qcaret" style="width:2px"></span></div>
+      <div class="filters"><span class="chip busy">All formats</span><span class="chip neutral">FP8</span><span class="chip neutral">GGUF</span><span class="chip neutral">AWQ</span><span class="chip neutral">Vision</span></div>
+      <div class="rows" id="lrows"></div>
+      <svg class="cursor" id="cur-lib" viewBox="0 0 20 24"><path d="M2 2 L2 19 L7 14.5 L10.5 22 L13.5 20.6 L10 13.3 L16.5 13.3 Z" fill="#172016" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <div class="ripple" id="rip-lib"></div>
+    </div>
+
+    <!-- serve -->
+    <div class="pane" data-scene="serve">
+      <div class="pane-head"><h3>Serve a model</h3><span class="muted small">Port 9001 · behind /v1</span></div>
+      <div class="field"><label>Model</label><div class="box">Qwen/Qwen3-VL-8B-Instruct-FP8 <span class="chip neutral" style="margin-left:auto">FP8</span><span class="chip vision">Vision</span></div></div>
+      <div class="field"><label>Engine</label><div class="seg"><span class="on">vLLM</span><span>llama.cpp</span><span>Ollama</span><span>TabbyAPI</span></div></div>
+      <div class="field"><label>Options</label><div class="opts"><div class="box">ctx 32768</div><div class="box">gpu 0.90</div><div class="box">images 4</div><div class="box">parser none</div></div></div>
+      <div class="go"><span class="btn primary" id="startbtn">Start serving</span><span id="servestate"></span></div>
+      <div class="elog" id="elog"></div>
+      <svg class="cursor" id="cur-serve" viewBox="0 0 20 24"><path d="M2 2 L2 19 L7 14.5 L10.5 22 L13.5 20.6 L10 13.3 L16.5 13.3 Z" fill="#172016" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <div class="ripple" id="rip-serve"></div>
+    </div>
+
+    <!-- chat -->
+    <div class="pane" data-scene="chat">
+      <div class="chat-head"><h3>Playground</h3><span class="chip neutral">Qwen3-VL-8B-Instruct-FP8</span><span class="chip vision">Vision</span><span class="chip ok">● ready</span></div>
+      <div class="msgs">
+        <div class="umsg" id="umsg">
+          <svg viewBox="0 0 216 140" aria-hidden="true">
+            <rect width="216" height="140" fill="#f6c27f"/>
+            <rect y="0" width="216" height="34" fill="#f0a861"/>
+            <circle cx="150" cy="58" r="15" fill="#fff0c8"/>
+            <polygon points="0,92 58,30 96,70 128,44 216,92" fill="#6f7f95"/>
+            <polygon points="58,30 46,43 54,41 62,46 70,40" fill="#f4f4ef"/>
+            <polygon points="128,44 118,53 126,51 133,56 140,52" fill="#f4f4ef"/>
+            <rect y="92" width="216" height="48" fill="#7ea2b6"/>
+            <polygon points="0,92 58,132 96,108 128,122 216,92" fill="#94b3c3"/>
+            <rect y="112" width="216" height="3" fill="#a9c4d0"/>
+            <polygon points="14,96 22,66 30,96" fill="#2f4a2c"/><polygon points="28,98 38,58 48,98" fill="#284126"/><polygon points="46,96 53,72 60,96" fill="#2f4a2c"/>
+          </svg>
+          <p>What's in this photo?</p>
+        </div>
+        <div class="amsg" id="amsg"><div class="av"></div><div><div class="tx" id="atx"></div><div class="stats" id="astats"></div></div></div>
+      </div>
+      <div class="composer">Ask about an image…<span class="btn">+ Image</span><span class="btn primary">Send</span></div>
+    </div>
+
+    <!-- metrics -->
+    <div class="pane" data-scene="metrics">
+      <div class="pane-head"><h3>Metrics</h3><div class="ranges"><span class="chip neutral">15m</span><span class="chip busy">1h</span><span class="chip neutral">6h</span><span class="chip neutral">24h</span><span class="chip neutral">7d</span></div></div>
+      <div class="tiles">
+        <div class="tile"><div class="k">Requests</div><div class="v" id="m1">0</div></div>
+        <div class="tile"><div class="k">Error rate</div><div class="v" id="m2">0%</div></div>
+        <div class="tile"><div class="k">p95 latency</div><div class="v" id="m3">0 s</div></div>
+        <div class="tile"><div class="k">Avg tokens/s</div><div class="v" id="m4">0</div></div>
+      </div>
+      <div class="charts">
+        <div class="chart"><div class="t">Throughput <span>· tokens/s</span></div><svg id="c1" viewBox="0 0 300 228" preserveAspectRatio="none"></svg></div>
+        <div class="chart"><div class="t">GPU utilisation <span>· %</span></div><svg id="c2" viewBox="0 0 300 228" preserveAspectRatio="none"></svg></div>
+      </div>
+      <div class="sample">sample data</div>
+    </div>
+
+    <!-- api -->
+    <div class="pane" data-scene="api">
+      <div class="pane-head"><h3>Endpoints</h3><span class="muted small">OpenAI-compatible</span></div>
+      <div class="urlrow"><div class="box">https://k3x9p2m7q1-7860.proxy.runpod.net/v1</div><span class="btn" id="copybtn">Copy</span></div>
+      <div class="served"><span class="chip neutral">Qwen3-VL-8B-Instruct-FP8 · vLLM</span><span class="chip neutral">gemma-3-12b-it-Q4_K_M · llama.cpp</span><span class="chip ok">● 2 ready</span></div>
+      <div class="code">
+        <div class="tabs"><span>curl</span><span class="on">Python</span><span>JavaScript</span></div>
+        <pre id="code"></pre>
+      </div>
+      <div class="toast" id="toast">✓ Base URL copied</div>
+      <svg class="cursor" id="cur-api" viewBox="0 0 20 24"><path d="M2 2 L2 19 L7 14.5 L10.5 22 L13.5 20.6 L10 13.3 L16.5 13.3 Z" fill="#172016" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+      <div class="ripple" id="rip-api"></div>
+    </div>
+  </div>
+
+  <!-- 9. outro -->
+  <section class="scene" id="outro">
+    <div class="brand"><i></i>Inference<span>LLM</span></div>
+    <h1 style="font-size:72px">Instant local LLM control<br>for your GPU pod.</h1>
+    <div class="cmd"><span class="p">$</span>bash setup.sh</div>
+    <div class="targets"><span class="chip ok">✓ RunPod: ready</span><span class="chip busy">◐ Any cloud GPU: in development</span><span class="chip busy">◐ Your laptop: in development</span></div>
+    <div class="gh">github.com/ahmadsaeeduddin/Inference-LLM</div>
+  </section>
+
+  <div class="progress" id="progress"></div>
+</div>
+<div class="hint" id="hint">Space: pause · ← →: scenes</div>
+
+<script>
+"use strict";
+const SCENES = [["intro", 3.6], ["setup", 4.6], ["engines", 4.2], ["library", 4.8], ["serve", 4.6],
+                ["chat", 4.8], ["metrics", 4.4], ["api", 4.4], ["outro", 4.8]];
+const START = {}; let TOTAL = 0;
+for (const [id, d] of SCENES) { START[id] = [TOTAL, d]; TOTAL += d; }
+const WIN = ["engines", "library", "serve", "chat", "metrics", "api"];
+const NAV_INDEX = { engines: 1, library: 2, serve: 3, chat: 4, metrics: 5, api: 6 };
+
+const $ = (s) => document.querySelector(s);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const ease = (x) => 1 - Math.pow(1 - x, 3);
+const easeIO = (x) => (x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+const lerp = (a, b, p) => a + (b - a) * p;
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function vis(id, t, fi = .45, fo = .35) {
+  const [s, d] = START[id], lt = t - s;
+  if (lt < 0 || lt > d) return [0, lt];
+  return [ease(seg(lt, 0, fi)) * (1 - seg(lt, d - fo, d)), lt];
+}
+function show(el, a, dy = 0) {
+  el.style.opacity = a.toFixed(3);
+  el.style.visibility = a > .002 ? "visible" : "hidden";
+  el.style.transform = dy ? `translateY(${((1 - a) * dy).toFixed(2)}px)` : "";
+}
+const caret = (t) => (Math.floor(t * 2.4) % 2 ? "" : '<span class="caret"></span>');
+function typed(str, p) { return str.slice(0, Math.round(str.length * clamp(p))); }
+function moveCursor(id, lt, path) {   // path: [[t, x, y], ...]
+  const el = $("#cur-" + id);
+  let x = path[0][1], y = path[0][2];
+  for (let i = 1; i < path.length; i++) {
+    const [t0, x0, y0] = path[i - 1], [t1, x1, y1] = path[i];
+    if (lt >= t0) { const p = easeIO(seg(lt, t0, t1)); x = lerp(x0, x1, p); y = lerp(y0, y1, p); }
+  }
+  el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+  return [x, y];
+}
+function ripple(id, lt, at, x, y) {
+  const el = $("#rip-" + id), p = seg(lt, at, at + .45);
+  el.style.left = x + 2 + "px"; el.style.top = y + 2 + "px";
+  el.style.opacity = p > 0 && p < 1 ? (1 - p).toFixed(3) : 0;
+  el.style.transform = `scale(${(.4 + p * .9).toFixed(3)})`;
+}
+
+/* ---------- setup (terminal) ---------- */
+const CMD = "git clone https://github.com/ahmadsaeeduddin/Inference-LLM && bash Inference-LLM/setup.sh";
+const TERM_LINES = [
+  [1.75, '<span class="hi">==> Inference-LLM setup</span>'],
+  [1.9,  '<span class="dim">==> Data root: /workspace</span>'],
+  [2.05, '    GPU: NVIDIA A40, 46068 MiB, 595.112.07, 8.6'],
+  [2.2,  '    Volume: 50G free of 100G'],
+  [2.4,  '==> Installing uv into /workspace/illm/bin'],
+  [2.6,  '==> Creating control panel venv (Python 3.12)'],
+  [2.8,  '==> Installing control panel requirements'],
+  [3.0,  '==> Starting control panel on port 7860'],
+  [3.25, ''],
+  [3.3,  '  <span class="hi">Control panel is up</span>'],
+  [3.4,  '    Local : http://127.0.0.1:7860'],
+  [3.5,  '    Public: <span class="lnk">https://k3x9p2m7q1-7860.proxy.runpod.net</span>'],
+];
+function updSetup(lt, t) {
+  let html = '<span class="p">root@gpu-pod:/workspace#</span> ' + esc(typed(CMD, seg(lt, .35, 1.55)));
+  if (lt < 1.7) html += caret(t);
+  for (const [at, line] of TERM_LINES) if (lt >= at) html += "\n" + line;
+  if (lt >= 3.6) html += '\n\n<span class="p">root@gpu-pod:/workspace#</span> ' + caret(t);
+  $("#termtext").innerHTML = html;
+}
+
+/* ---------- engines ---------- */
+const ENGINES = [
+  ["vLLM", "Main production engine · safetensors, FP8, AWQ", .25, 2.1, "Resolving vllm + torch with uv…"],
+  ["llama.cpp", "GGUF server · built with CUDA", .5, 2.9, "Building llama.cpp with CUDA (sm_86)…"],
+  ["Ollama", "Easy GGUF server + model library", .8, 1.8, "Ollama daemon → /workspace/ollama"],
+  ["TabbyAPI", "ExLlamaV2 server · EXL2", 1.1, 3.2, "Cloning TabbyAPI, creating its venv…"],
+];
+$("#engs").innerHTML = ENGINES.map((e, i) => `<div class="eng"><div class="eng-top"><b>${e[0]}</b><span id="es${i}"></span></div>
+  <div class="muted small desc">${e[1]}</div><div class="bar"><i id="eb${i}"></i></div></div>`).join("");
+function updEngines(lt) {
+  let log = "";
+  ENGINES.forEach((e, i) => {
+    const p = seg(lt, e[2], e[3]);
+    $("#eb" + i).style.width = (p * 100).toFixed(1) + "%";
+    $("#es" + i).innerHTML = p <= 0 ? '<span class="chip neutral">Not installed</span>'
+      : p < 1 ? `<span class="chip busy">Installing ${Math.floor(p * 100)}%</span>`
+      : '<span class="chip ok">✓ Installed</span>';
+    if (p > 0 && p < 1) log = e[4];
+  });
+  $("#englog").textContent = lt > 3.25 ? "✓ 4 engines ready · each in its own environment" : log || "Waiting for install…";
+}
+
+/* ---------- library ---------- */
+const QUERY = "qwen3-vl";
+const ROWS = [
+  ["Qwen/", "Qwen3-VL-8B-Instruct-FP8", "FP8", "10.6 GB", ["vLLM", "Vision"], "ok", "✓ Fits"],
+  ["unsloth/", "Qwen3-VL-8B-Instruct-GGUF", "GGUF", "5.0 GB", ["llama.cpp", "Ollama", "Vision"], "ok", "✓ Fits"],
+  ["Qwen/", "Qwen3-VL-30B-A3B-Instruct-FP8", "FP8", "31.8 GB", ["vLLM", "Vision"], "warn", "◐ Tight"],
+  ["Qwen/", "Qwen3-VL-235B-A22B-Instruct", "BF16", "471 GB", ["vLLM", "Vision"], "bad", "✕ Too big"],
+];
+$("#lrows").innerHTML = ROWS.map((r, i) => `<div class="lrow" id="lr${i}">
+  <div><div class="nm"><span>${r[0]}</span>${r[1]}</div><div class="tags">${r[4].map(x => `<span class="chip ${x === "Vision" ? "vision" : "neutral"}">${x}</span>`).join("")}</div></div>
+  <div><span class="chip neutral">${r[2]}</span></div><div class="mono small">${r[3]}</div>
+  <div><span class="chip ${r[5]}">${r[6]}</span></div>
+  <div class="act" id="la${i}"></div></div>`).join("");
+const DL_AT = 2.3;
+function updLibrary(lt, t) {
+  const qp = seg(lt, .3, 1.1);
+  $("#q").textContent = typed(QUERY, qp);
+  $("#qcaret").style.background = lt < 1.6 && Math.floor(t * 2.4) % 2 === 0 ? "#172016" : "transparent";
+  ROWS.forEach((r, i) => {
+    const a = ease(seg(lt, 1.05 + i * .12, 1.45 + i * .12));
+    const row = $("#lr" + i); row.style.opacity = a.toFixed(3); row.style.transform = `translateY(${((1 - a) * 8).toFixed(1)}px)`;
+    const act = $("#la" + i);
+    if (i === 0 && lt >= DL_AT) {
+      const p = seg(lt, DL_AT + .1, 4.2);
+      act.innerHTML = p < 1
+        ? `<div class="dl"><div class="bar"><i style="width:${(p * 100).toFixed(1)}%"></i></div><div class="pct">${Math.floor(p * 100)}% · 412 MB/s</div></div>`
+        : '<span class="chip ok">✓ Downloaded</span>';
+    } else {
+      act.innerHTML = i === 3 ? '<span class="btn" style="opacity:.45">Download</span>' : '<span class="btn">Download</span>';
+    }
+  });
+  const [x, y] = moveCursor("lib", lt, [[0, 600, 400], [1.4, 600, 400], [2.15, 600, 160]]);
+  ripple("lib", lt, DL_AT, x, y);
+}
+
+/* ---------- serve ---------- */
+const CLICK_SERVE = 1.15;
+const ELOG = [
+  [1.4, "INFO  Starting vLLM · Qwen3-VL-8B-Instruct-FP8"],
+  [1.9, "INFO  Loading weights took 9.8 s (10.6 GiB)"],
+  [2.4, "INFO  KV cache: 24.1 GiB · max concurrency 21x"],
+  [2.9, "INFO  Capturing CUDA graphs… done"],
+  [3.35, '<span class="g">INFO  Application startup complete · ready</span>'],
+];
+function updServe(lt) {
+  const shown = ELOG.filter(([at]) => lt >= at).map(([, l]) => `<div>${l}</div>`);
+  $("#elog").innerHTML = shown.slice(-5).join("") || '<div style="color:#8ea383">Engine log appears here…</div>';
+  $("#servestate").innerHTML = lt < CLICK_SERVE ? '<span class="chip neutral">stopped</span>'
+    : lt < 3.35 ? '<span class="chip busy">◌ starting…</span>' : '<span class="chip ok">● ready</span>';
+  const b = $("#startbtn"); b.textContent = lt < CLICK_SERVE ? "Start serving" : "Stop";
+  b.className = lt < CLICK_SERVE ? "btn primary" : "btn";
+  const [x, y] = moveCursor("serve", lt, [[0, 420, 120], [.35, 420, 120], [1.0, 40, 300]]);
+  ripple("serve", lt, CLICK_SERVE, x, y);
+}
+
+/* ---------- chat ---------- */
+const ANSWER = "A mountain lake at sunset: two snow-capped peaks under a low sun, still water reflecting the sky, and a few pine trees on the left shore.";
+function updChat(lt, t) {
+  const u = ease(seg(lt, .25, .7)); show($("#umsg"), u, 10);
+  const a = ease(seg(lt, .85, 1.15)); show($("#amsg"), a, 8);
+  const sp = seg(lt, 1.35, 3.6);
+  $("#atx").innerHTML = lt < 1.35
+    ? '<span class="dots"><i></i><i style="opacity:.6"></i><i style="opacity:.3"></i></span>'
+    : esc(typed(ANSWER, sp)) + (sp < 1 ? caret(t) : "");
+  $("#astats").textContent = lt > 3.7 ? "TTFT 184 ms · 63.2 tok/s · 34 tokens" : "";
+}
+
+/* ---------- metrics ---------- */
+function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let x = Math.imul(seed ^ seed >>> 15, 1 | seed); x = x + Math.imul(x ^ x >>> 7, 61 | x) ^ x; return ((x ^ x >>> 14) >>> 0) / 4294967296; }; }
+function series(seed, n, base, amp, drift) { const r = rng(seed); let v = base; return Array.from({ length: n }, (_, i) => { v += (r() - .5) * amp + drift * Math.sin(i / 5); return v; }); }
+const TPS = series(7, 48, 60, 5, .9).map(v => clamp(v, 48, 72));
+const GPU = series(11, 48, 78, 9, 1.4).map(v => clamp(v, 52, 98));
+function chart(svg, data, lo, hi, area, ticks) {
+  const W = 300, H = 228, L = 26, B = 18, T = 8;
+  const x = (i) => L + (W - L - 6) * i / (data.length - 1), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const pts = data.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" L");
+  let g = "";
+  for (const v of ticks) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e9df"/><text x="${L - 5}" y="${y(v) + 3.5}" font-size="9" fill="#7a8473" text-anchor="end" font-family="Consolas,monospace">${v}</text>`;
+  g += `<text x="${L}" y="${H - 3}" font-size="9" fill="#7a8473" font-family="Consolas,monospace">−60 min</text><text x="${W}" y="${H - 3}" font-size="9" fill="#7a8473" text-anchor="end" font-family="Consolas,monospace">now</text>`;
+  g += `<defs><clipPath id="clip-${svg.id}"><rect x="0" y="0" height="${H}" width="0"/></clipPath></defs>`;
+  g += `<g clip-path="url(#clip-${svg.id})">`;
+  if (area) g += `<path d="M${x(0)},${H - B} L${pts} L${x(data.length - 1)},${H - B}Z" fill="#415816" fill-opacity=".14"/>`;
+  g += `<path d="M${pts}" fill="none" stroke="#415816" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></g>`;
+  svg.innerHTML = g;
+}
+chart($("#c1"), TPS, 40, 80, false, [40, 60, 80]);
+chart($("#c2"), GPU, 0, 100, true, [0, 50, 100]);
+function updMetrics(lt) {
+  const p = ease(seg(lt, .3, 1.9));
+  $("#m1").textContent = Math.round(1284 * p).toLocaleString("en-US");
+  $("#m2").textContent = (0.4 * p).toFixed(1) + "%";
+  $("#m3").textContent = (2.3 * p).toFixed(1) + " s";
+  $("#m4").textContent = (61.8 * p).toFixed(1);
+  const w = (300 * easeIO(seg(lt, .5, 3.2))).toFixed(1);
+  document.querySelectorAll("[id^=clip-] rect").forEach(r => r.setAttribute("width", w));
+}
+
+/* ---------- api ---------- */
+const CODE = [
+  '<span class="k">from</span> openai <span class="k">import</span> OpenAI',
+  '',
+  'client = OpenAI(base_url=<span class="s">"https://k3x9p2m7q1-7860.proxy.runpod.net/v1"</span>,',
+  '                api_key=<span class="s">"…"</span>)',
+  'r = client.chat.completions.create(',
+  '    model=<span class="s">"Qwen3-VL-8B-Instruct-FP8"</span>,',
+  '    messages=[{<span class="s">"role"</span>: <span class="s">"user"</span>, <span class="s">"content"</span>: <span class="s">"Hello!"</span>}])',
+  '<span class="k">print</span>(r.choices[0].message.content)  <span class="c"># served through the /v1 gateway</span>',
+];
+const CLICK_COPY = 2.75;
+function updApi(lt) {
+  const n = Math.floor(seg(lt, .4, 2.0) * CODE.length + .001);
+  $("#code").innerHTML = CODE.slice(0, n).join("\n");
+  const b = $("#copybtn"); b.textContent = lt >= CLICK_COPY ? "Copied ✓" : "Copy"; b.className = lt >= CLICK_COPY ? "btn primary" : "btn";
+  show($("#toast"), ease(seg(lt, CLICK_COPY + .1, CLICK_COPY + .4)) * (1 - seg(lt, 4.0, 4.3)), 10);
+  const [x, y] = moveCursor("api", lt, [[0, 380, 300], [1.9, 380, 300], [2.6, 624, 82]]);
+  ripple("api", lt, CLICK_COPY, x, y);
+}
+
+/* ---------- master ---------- */
+const UPD = { setup: updSetup, engines: updEngines, library: updLibrary, serve: updServe, chat: updChat, metrics: updMetrics, api: updApi };
+function render(t) {
+  t = ((t % TOTAL) + TOTAL) % TOTAL;
+  // waves rise in the intro, then settle
+  $("#waves").style.transform = `translateY(${((1 - ease(seg(t, 0, 1.6))) * 220).toFixed(1)}px)`;
+  for (const id of ["intro", "outro"]) { const [a] = vis(id, t, .7, .45); show($("#" + id), a, 18); }
+  const [ta, tlt] = vis("setup", t); show($("#term"), ta, 16);
+  if (ta > 0) updSetup(tlt, t);
+  // window persists across its scenes; only its panes crossfade
+  const w0 = START.engines[0], w1 = START.api[0] + START.api[1];
+  const wa = t >= w0 && t <= w1 ? ease(seg(t, w0, w0 + .45)) * (1 - seg(t, w1 - .35, w1)) : 0;
+  show($("#win"), wa, 16);
+  let cur = null;
+  for (const id of WIN) {
+    const [s, d] = START[id]; if (t >= s && t < s + d) cur = id;
+    const [pa, lt] = vis(id, t, .35, .25);
+    const pane = document.querySelector(`.pane[data-scene="${id}"]`);
+    show(pane, pa, 6);
+    if (pa > 0) UPD[id](lt, t);
+  }
+  document.querySelectorAll("#nav span").forEach((s, i) => s.classList.toggle("on", cur && NAV_INDEX[cur] === i));
+  document.querySelectorAll(".copy").forEach(el => { const [a] = vis(el.dataset.scene, t); show(el, a, 14); });
+  $("#progress").style.width = (t / TOTAL * 100).toFixed(2) + "%";
+}
+window.render = render; window.TOTAL = TOTAL; window.SCENES = SCENES; window.START = START;
+
+/* ---------- live playback ---------- */
+const capture = new URLSearchParams(location.search).has("capture");
+function fit() {
+  const s = capture ? 1 : Math.min(innerWidth / 1280, innerHeight / 720);
+  const st = $("#stage");
+  st.style.transform = `scale(${s})`;
+  st.style.left = capture ? "0" : ((innerWidth - 1280 * s) / 2) + "px";
+  st.style.top = capture ? "0" : ((innerHeight - 720 * s) / 2) + "px";
+}
+addEventListener("resize", fit); fit();
+if (capture) {
+  $("#hint").remove(); render(0);
+} else {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let t = 0, last = performance.now(), paused = false;
+  const sceneIdx = () => SCENES.findIndex(([id]) => t >= START[id][0] && t < START[id][0] + START[id][1]);
+  addEventListener("keydown", (e) => {
+    if (e.code === "Space") { paused = !paused; e.preventDefault(); }
+    if (e.code === "ArrowRight" || e.code === "ArrowLeft") {
+      const i = (sceneIdx() + (e.code === "ArrowRight" ? 1 : SCENES.length - 1)) % SCENES.length;
+      t = START[SCENES[i][0]][0] + .01;
+    }
+  });
+  if (reduce) {   // no motion: hold the finished state of each scene
+    let i = 0; const step = () => { const [id, d] = SCENES[i]; render(START[id][0] + d - .5); i = (i + 1) % SCENES.length; };
+    step(); setInterval(step, 4000);
+  } else {
+    const loop = (now) => { if (!paused) t = (t + (now - last) / 1000) % TOTAL; last = now; render(t); requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  }
+}
+</script>
+</body>
+</html>
