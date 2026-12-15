@@ -21,7 +21,14 @@ rm -f "$DIR/.installed.json"
 git_checkout https://github.com/ggml-org/llama.cpp "$SRC" "${LLAMACPP_REF:-}"
 
 ARCH="$(gpu_compute_cap)"
-CMAKE_ARGS=(-DGGML_CUDA=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF)
+CMAKE_ARGS=(
+  -DGGML_CUDA=ON
+  -DGGML_CUDA_NCCL=OFF
+  -DCMAKE_BUILD_TYPE=Release
+  -DBUILD_SHARED_LIBS=OFF
+  -DLLAMA_CURL=OFF
+  -DLLAMA_BUILD_TESTS=OFF
+)
 if [ -n "$ARCH" ]; then
   log "Building for this GPU only (sm_$ARCH) to keep the build fast"
   CMAKE_ARGS+=("-DCMAKE_CUDA_ARCHITECTURES=$ARCH")
