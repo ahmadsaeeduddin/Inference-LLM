@@ -250,3 +250,15 @@ async def import_gguf(name: str, gguf_path: str, log_path, log) -> None:
         raise RuntimeError(f"`ollama create` failed (exit code {rc}). This model's architecture may not be "
                            "supported by Ollama yet: serve the GGUF with llama.cpp instead.")
     log("Import finished.")
+
+
+async def capabilities(name: str) -> list[str]:
+    """What an Ollama model can do, e.g. ['completion', 'vision'] (empty if unknown)."""
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.post(f"{BASE}/api/show", json={"model": name, "name": name})
+            if r.status_code == 200:
+                return list(r.json().get("capabilities") or [])
+    except (httpx.HTTPError, ValueError):
+        pass
+    return []

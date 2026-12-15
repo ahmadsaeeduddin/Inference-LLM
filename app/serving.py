@@ -36,7 +36,8 @@ _NAME_RE = re.compile(r"^[A-Za-z0-9][\w.\-:/]{0,127}$")
 _ERR_RE = re.compile(r"(error|exception|out of memory|traceback|failed|cannot|unable)", re.I)
 
 FIELDS = ("id", "engine", "source_kind", "source_id", "served_name", "title", "model_path", "options", "port",
-          "status", "pid", "created", "started", "ready", "stopped", "exit_code", "error", "command", "restarts")
+          "status", "pid", "created", "started", "ready", "stopped", "exit_code", "error", "command", "restarts",
+          "vision")
 
 
 def ollama_name(dep) -> str:
@@ -132,12 +133,19 @@ async def list_sources() -> dict:
             "engines": engines, "ollama_copy_bytes": ollama_copy,
             "path": path, "size": m.get("disk_bytes"), "params": m.get("params"),
             "architecture": m.get("architecture"), "serve_options": so, "served_name": _default_name(m),
+            "vision": m.get("vision"),
         })
     for s in out:
         s["mmproj"] = mmproj.get(s.get("repo") or "", []) if s["format"] == "gguf" else []
+        if s["format"] == "gguf":
+            s["vision"] = bool(s["mmproj"])  # GGUF sees images only with a downloaded mmproj file
+        elif s["vision"] is None:  # downloaded before vision detection existed: guess from the architecture
+            arch = (s.get("architecture") or "") + " " + (s.get("repo") or "")
+            s["vision"] = bool(re.search(r"VL|Vision|ConditionalGeneration|Llava|Gemma3|Pixtral|Mllama", arch))
     if ollama_daemon.installed():
         ol = await ollama_daemon.list_models()
-        for om in ol.get("models", []):
+        caps = await asyncio.gather(*(ollama_daemon.capabilities(om["name"]) for om in ol.get("models", [])))
+        for om, cap in zip(ol.get("models", []), caps):
             name = om["name"]
             details = om.get("details") or {}
             out.append({
@@ -146,7 +154,7 @@ async def list_sources() -> dict:
                 "repo": None, "format": "ollama", "engines": ["ollama"], "path": None, "size": om.get("size"),
                 "params": None, "architecture": details.get("family"), "mmproj": [],
                 "serve_options": [{"label": "As pulled", "bytes": om.get("size"), "fit": catalog.fit(om.get("size"), gpu)}],
-                "served_name": name,
+                "served_name": name, "vision": "vision" in cap,
             })
     for s in out:
         s["suggested"] = {e: ENGINES[e].suggest(s, gpu) for e in s["engines"] if e in ENGINES}
@@ -289,7 +297,12 @@ class DeploymentManager:
             opts.update(import_from=source["path"], ollama_name=f"illm-{slug}")
         dep = Deployment(id=uuid.uuid4().hex[:8], engine=engine, source_kind=source["kind"], source_id=source["id"],
                          served_name=name, title=f"{source['title']}" + (f" · {source['label']}" if source.get("label") else ""),
-                         model_path=source.get("path"), options=opts, status="stopped", created=time.time())
+                         model_path=source.get("path"), options=opts, status="stopped", created=time.time(),
+                         vision=bool(opts.get("mmproj")) if engine == "llamacpp"
+                         else bool(source.get("vision")) and not opts.get("import_from")
+                         and str(opts.get("images_per_prompt", "")) != "0")
+        if engine == "vllm" and not source.get("vision"):
+            dep.options["images_per_prompt"] = ""  # the flag is an error on text-only models
         self._precheck(dep)
         self.deps[dep.id] = dep
         await self._launch(dep)

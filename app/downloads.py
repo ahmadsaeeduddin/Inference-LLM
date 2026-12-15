@@ -145,6 +145,7 @@ async def start_hf(repo: str, variant_id: str) -> dict:
         "include": variant.get("include"), "exclude": variant.get("exclude"),
         "files": variant.get("include"), "subdir": variant.get("subdir"), "expected_bytes": expected, "size_estimated": bool(variant.get("size_estimated")),
         "params": info.get("params"), "architecture": info.get("architecture"),
+        "vision": bool(info.get("vision")),
         "serve_options": variant.get("serve_options"),
         "status": "downloading", "started": previous.get("started") or time.time(), "finished": None,
     }

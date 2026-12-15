@@ -30,6 +30,9 @@ class VLLM(Engine):
         {"key": "tool_call_parser", "label": "Tool calling", "type": "select", "default": "",
          "choices": [["", "Off"], ["hermes", "hermes (Qwen 2.5/3)"], ["qwen3_coder", "qwen3_coder"],
                      ["llama3_json", "llama3_json"], ["mistral", "mistral"]]},
+        {"key": "images_per_prompt", "label": "Images per request (vision models)", "type": "select", "default": "",
+         "choices": [["", "Engine default"], ["1", "1"], ["4", "4"], ["8", "8"], ["0", "0 = text only (frees memory)"]],
+         "help": "Ignored for text-only models. 0 skips the vision encoder and leaves more memory for context."},
         {"key": "enforce_eager", "label": "Skip CUDA graphs (faster start, slower generation)", "type": "bool", "default": False},
         {"key": "trust_remote_code", "label": "Trust remote code (only for models that need it)", "type": "bool", "default": False},
         {"key": "extra_args", "label": "Extra vLLM arguments", "type": "text", "default": "",
@@ -87,6 +90,8 @@ class VLLM(Engine):
             cmd += ["--reasoning-parser", o["reasoning_parser"]]
         if o["tool_call_parser"]:
             cmd += ["--enable-auto-tool-choice", "--tool-call-parser", o["tool_call_parser"]]
+        if o.get("images_per_prompt") not in (None, ""):
+            cmd += ["--limit-mm-per-prompt", '{"image": %d}' % int(o["images_per_prompt"])]
         if o["enforce_eager"]:
             cmd += ["--enforce-eager"]
         if o["trust_remote_code"]:

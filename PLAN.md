@@ -131,8 +131,10 @@ ui/
 
 ## 6. Build phases (each phase is tested on a real pod before moving on)
 
-Status: Phases 1–2 built and tested on a pod. Phases 3–4 built (engine adapters in `app/engines/`,
-deployments in `app/serving.py`, gateway in `app/gateway.py`, Serve / Playground / Endpoints tabs); awaiting pod test.
+Status: Phases 1–4 built and tested on a pod (served and chatted with a GGUF via Ollama). Phase 5 built
+(`app/reqlog.py`: request log in SQLite, 30-day retention, optional prompt/answer text; metrics endpoint; GPU and
+engine-gauge sampler kept in memory for 24 h; Logs + Metrics tabs) together with vision support (detection per repo,
+Vision badges, mmproj auto-select for llama.cpp, image upload in the Playground, vision catalog group); awaiting pod test.
 
 | Phase | Scope | Done when |
 |---|---|---|

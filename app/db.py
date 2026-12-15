@@ -27,6 +27,27 @@ CREATE TABLE IF NOT EXISTS deployments (
     data TEXT NOT NULL,
     created REAL
 );
+CREATE TABLE IF NOT EXISTS requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    model TEXT,
+    engine TEXT,
+    path TEXT,
+    stream INTEGER,
+    client TEXT,
+    status INTEGER,
+    error TEXT,
+    ttft_ms REAL,
+    total_ms REAL,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    tps REAL,
+    images INTEGER,
+    request TEXT,
+    response TEXT
+);
+CREATE INDEX IF NOT EXISTS requests_ts ON requests (ts);
+CREATE INDEX IF NOT EXISTS requests_model ON requests (model, ts);
 """
 
 _lock = threading.Lock()
@@ -47,6 +68,13 @@ def execute(sql: str, params: tuple = ()) -> None:
     with _lock:
         c = _get()
         c.execute(sql, params)
+        c.commit()
+
+
+def executemany(sql: str, rows: list[tuple]) -> None:
+    with _lock:
+        c = _get()
+        c.executemany(sql, rows)
         c.commit()
 
 

@@ -34,6 +34,10 @@ class LlamaCpp(Engine):
         opts = super().suggest(source, gpu)
         if self.best_fit(source) == "tight":
             opts.update(ctx_per_request=8192, parallel=1)
+        mm = source.get("mmproj") or []
+        if mm:  # turn image input on automatically: prefer the higher-precision projector
+            rank = lambda m: next((i for i, k in enumerate(("f16", "bf16", "q8", "f32")) if k in m["label"].lower()), 9)  # noqa: E731
+            opts["mmproj"] = sorted(mm, key=rank)[0]["path"]
         return opts
 
     def validate(self, opts: dict, source: dict) -> dict:

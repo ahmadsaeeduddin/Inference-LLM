@@ -40,6 +40,7 @@ const FORMAT_TITLES = {
 };
 const engineChip = (e) => `<span class="chip eng">${esc(ENGINE_TITLES[e] || e)}</span>`;
 const fmtChip = (f) => `<span class="chip fmt">${esc(FORMAT_TITLES[f] || f || "?")}</span>`;
+const visionChip = `<span class="chip vision" title="Accepts images as input">Vision</span>`;
 function statusClass(s) {
   if (["succeeded", "complete", "installed", "success", "ready"].includes(s)) return "ok";
   if (["failed", "crashed"].includes(s)) return "bad";
@@ -77,6 +78,9 @@ const state = {
   libSource: "hf", searchQuery: "", searchFormat: "", searchResults: null, versions: new Map(), versionsFilter: "all",
   logJob: null, logKind: "job", logOffset: 0, logTimer: null, modalRepo: null,
   serve: null, chat: [], pgModel: "", pgAbort: null, pgSettings: { system: "", temperature: 0.7, top_p: 0.95, max_tokens: 2048 },
+  pgImages: [], pgVision: {},
+  lg: { model: "", status: "", q: "", rows: [], more: false, paged: false, lastRows: "" },
+  mx: { range: "1h", model: "", data: null },
 };
 
 const TABS = [
@@ -88,8 +92,8 @@ const TABS = [
   { id: "serve", title: "Serve", render: renderServe, update: updateServe, poll: 2500 },
   { id: "playground", title: "Playground", render: renderPlayground, after: afterPlayground },
   { id: "endpoints", title: "Endpoints", render: renderEndpoints, poll: 5000 },
-  { id: "logs", title: "Logs", phase: 5 },
-  { id: "metrics", title: "Metrics", phase: 5 },
+  { id: "logs", title: "Logs", render: renderLogs, update: updateLogs, poll: 4000 },
+  { id: "metrics", title: "Metrics", render: renderMetrics, update: updateMetrics, after: afterMetrics, poll: 5000 },
   { sep: true },
   { id: "settings", title: "Settings", render: renderSettings },
 ];
@@ -106,6 +110,8 @@ function go() {
   state.tab = tab.id;
   state.lastHtml = "";
   clearTimeout(state.timer);
+  const tip = $("#chart-tip");
+  if (tip) tip.style.display = "none";
   renderNav();
   $("#page-title").textContent = tab.title;
   const view = $("#view");
@@ -361,7 +367,7 @@ function cardSummary(info) {
   else if (opts[0].fit && opts[0].fit.status === "unknown") fitText = `<span class="muted">GPU fit unknown (no GPU)</span>`;
   else fitText = `<span class="ok-text">${count("fits")} fit</span> · <span style="color:var(--warn)">${count("tight")} tight</span> · <span class="muted">${count("no") + count("multi")} too big</span> <span class="muted">(of ${opts.length} options)</span>`;
   return `
-    <div style="margin-bottom:6px">${fmtChip(info.format)}<span class="chip">${fmtParams(info.params)} params</span>${info.engines.map(engineChip).join("")}</div>
+    <div style="margin-bottom:6px">${fmtChip(info.format)}<span class="chip">${fmtParams(info.params)} params</span>${info.vision ? visionChip : ""}${info.engines.map(engineChip).join("")}</div>
     <div>${info.variants.length} download option${info.variants.length === 1 ? "" : "s"} · ${range}</div>
     <div>${fitText}</div>
     ${downloaded ? `<div class="ok-text">✓ ${downloaded} downloaded</div>` : ""}
@@ -398,7 +404,7 @@ async function doSearch() {
 }
 
 function ollamaPanel() {
-  const examples = ["qwen3:8b", "qwen3:0.6b", "hf.co/unsloth/Qwen3-0.6B-GGUF:Q4_K_M"];
+  const examples = ["qwen3:8b", "qwen3:0.6b", "qwen2.5vl:7b", "qwen3-vl:8b", "gemma3:4b", "hf.co/unsloth/Qwen3-0.6B-GGUF:Q4_K_M"];
   return `<div class="card narrow">
     <h3>Pull from Ollama</h3>
     <p class="small muted">Type a model name from <a href="https://ollama.com/library" target="_blank" rel="noopener">ollama.com/library</a>,
@@ -489,7 +495,8 @@ function repoDetail(info) {
         <button class="btn ghost" data-action="close-modal">Close</button></div>
     </div>
     <div class="kv" style="grid-template-columns:110px 1fr 110px 1fr">${meta.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join("")}</div>
-    <div style="margin-top:10px">Runs on: ${info.engines.map(engineChip).join("") || `<span class="muted">no supported engine</span>`}</div>
+    <div style="margin-top:10px">Runs on: ${info.engines.map(engineChip).join("") || `<span class="muted">no supported engine</span>`}${info.vision ? ` ${visionChip}` : ""}</div>
+    ${info.vision_note ? `<div class="${info.vision ? "info-box" : "warn-box"}"><b>Image input:</b> ${esc(info.vision_note)}</div>` : ""}
     ${info.warnings.map((w) => `<div class="warn-box">${esc(w)}</div>`).join("")}
     <div class="small muted" style="margin:10px 0">
       ${g.name ? `VRAM fit is checked against <b>${esc(g.name)}</b> (${fmtBytes(g.vram)}${g.count > 1 ? ` ×${g.count}` : ""}). Hover a fit label for details.` : "No GPU detected, so VRAM fit is unknown."}
@@ -680,7 +687,7 @@ function depCard(d) {
   const opts = Object.entries(d.options || {}).filter(([, v]) => v !== "" && v !== false && v != null)
     .map(([k, v]) => `<span class="chip">${esc(k)}=${esc(v === true ? "on" : String(v).split("/").pop())}</span>`).join("");
   return `<div class="card">
-    <div class="card-head"><div><div class="card-title mono">${esc(d.served_name)}</div><div class="small muted">${esc(d.title)}</div></div>
+    <div class="card-head"><div><div class="card-title mono">${esc(d.served_name)}${d.vision ? ` ${visionChip}` : ""}</div><div class="small muted">${esc(d.title)}</div></div>
       <span class="badge ${statusClass(d.status)}">${esc(d.status)}</span></div>
     <div class="kv"><div>Engine</div><div>${esc(d.engine_title)}${d.port ? ` <span class="muted small">· internal port ${d.port}</span>` : ""}</div>
       <div>State</div><div>${esc(timing)}${d.restarts ? ` · restarted ${d.restarts}×` : ""}</div></div>
@@ -701,7 +708,7 @@ function serveFormHtml() {
   if (!sel) return `<p class="muted" style="margin:0">No downloaded models yet. Download one from the <a href="#library">Model Library</a> first (Hugging Face, or pull one with Ollama).</p>`;
   const src = data.sources.find((s) => s.key === sel.sourceKey);
   const local = data.sources.filter((s) => s.kind === "local"), oll = data.sources.filter((s) => s.kind === "ollama");
-  const opt = (s) => `<option value="${esc(s.key)}" ${s.key === sel.sourceKey ? "selected" : ""}>${esc(s.title)}${s.label ? " · " + esc(s.label) : ""} (${esc(FORMAT_TITLES[s.format] || s.format)}, ${fmtBytes(s.size)})</option>`;
+  const opt = (s) => `<option value="${esc(s.key)}" ${s.key === sel.sourceKey ? "selected" : ""}>${esc(s.title)}${s.label ? " · " + esc(s.label) : ""} (${esc(FORMAT_TITLES[s.format] || s.format)}, ${fmtBytes(s.size)})${s.vision ? " · vision" : ""}</option>`;
   const engButtons = src.engines.map((e) => {
     const m = data.engines[e] || {};
     return `<button class="${e === sel.engine ? "active" : ""}" data-action="serve-engine" data-engine="${esc(e)}">${esc(m.title || e)}${m.installed ? "" : " (not installed)"}</button>`;
@@ -716,7 +723,10 @@ function serveFormHtml() {
       ${oll.length ? `<optgroup label="Ollama models">${oll.map(opt).join("")}</optgroup>` : ""}
     </select></label>
     ${src.path ? `<div class="small muted mono" style="margin:-8px 0 10px">${esc(src.path)}</div>` : ""}
-    <div style="margin-bottom:14px">${src.serve_options.map(fitPill).join("")}</div>
+    <div style="margin-bottom:14px">${src.serve_options.map(fitPill).join("")}${src.vision ? visionChip : ""}</div>
+    ${src.vision && sel.engine === "llamacpp" ? `<div class="info-box">Image input is on: the vision add-on (mmproj) is selected below. Set it to None for text only.</div>` : ""}
+    ${src.vision && sel.engine === "ollama" && src.kind === "local" ? `<div class="warn-box">Imported GGUFs are text-only in Ollama. Use <b>llama.cpp</b> to send images to this model.</div>` : ""}
+    ${!src.vision && src.format === "gguf" && src.kind === "local" ? `<div class="small muted" style="margin:-6px 0 12px">Text-only as downloaded. If this repo has an <b>mmproj</b> file, download it too to enable image input.</div>` : ""}
     <div class="field"><span class="small muted">Engine</span><div><div class="segmented" style="margin:6px 0 0">${engButtons}</div></div></div>
     ${meta.installed ? "" : `<div class="warn-box">${esc(meta.title || sel.engine)} is not installed. <a href="#install">Install it</a> first.</div>`}
     ${meta.note ? `<div class="info-box">${esc(meta.note)}</div>` : ""}
@@ -770,6 +780,7 @@ async function serveStart(btn) {
 async function renderPlayground() {
   const models = await api("/v1/models");
   state.pgModels = models.data.map((m) => m.id);
+  state.pgVision = Object.fromEntries(models.data.map((m) => [m.id, !!m.vision]));
   if (!state.pgModels.includes(state.pgModel)) state.pgModel = state.pgModels[0] || "";
   if (!state.pgModels.length) {
     return `<div class="card empty"><h3>No model is being served</h3>
@@ -779,7 +790,8 @@ async function renderPlayground() {
   return `<div class="pg">
     <div class="card pg-side">
       <label class="field"><span>Model</span><select id="pg-model">${state.pgModels.map((m) =>
-        `<option value="${esc(m)}" ${m === state.pgModel ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+        `<option value="${esc(m)}" ${m === state.pgModel ? "selected" : ""}>${esc(m)}${state.pgVision[m] ? " (vision)" : ""}</option>`).join("")}</select></label>
+      <div id="pg-vision" style="margin:-6px 0 14px">${visionNote(state.pgModel)}</div>
       <label class="field"><span>System prompt</span><textarea id="pg-system" rows="4" placeholder="Optional">${esc(s.system)}</textarea></label>
       <div class="row gap"><label class="field grow"><span>Temperature</span><input id="pg-temp" value="${esc(s.temperature)}"></label>
         <label class="field grow"><span>Top-p</span><input id="pg-topp" value="${esc(s.top_p)}"></label></div>
@@ -789,16 +801,19 @@ async function renderPlayground() {
     </div>
     <div class="card pg-main">
       <div id="pg-messages" class="pg-messages"></div>
+      <div id="pg-attach" class="pg-attach" style="display:none"></div>
       <div class="row gap" style="align-items:stretch;margin-top:12px">
-        <textarea id="pg-text" class="grow" rows="3" placeholder="Message… (Enter to send, Shift+Enter for a new line)"></textarea>
+        <textarea id="pg-text" class="grow" rows="3" placeholder="Message… (Enter to send, Shift+Enter for a new line, paste or drop images)"></textarea>
+        <input type="file" id="pg-file" accept="image/*" multiple hidden>
         <div style="display:flex;flex-direction:column;gap:6px">
+          <button class="btn ghost" data-action="pg-attach" title="Attach images (or paste / drag them in)">Image</button>
           <button class="btn primary" id="pg-send" data-action="pg-send" ${state.pgAbort ? "disabled" : ""}>Send</button>
           <button class="btn danger" id="pg-stop" data-action="pg-stop" ${state.pgAbort ? "" : "disabled"}>Stop</button>
         </div>
       </div>
     </div></div>`;
 }
-function afterPlayground() { renderMessages(); }
+function afterPlayground() { renderMessages(); renderAttach(); bindPlaygroundDrops(); }
 
 function splitThink(m) {
   let thinking = m.reasoning || "", answer = m.content || "";
@@ -825,7 +840,9 @@ function statsText(s) {
 }
 
 function msgHtml(m, i) {
-  if (m.role === "user") return `<div class="msg user"><div class="msg-role">You</div><div class="msg-body">${esc(m.content)}</div></div>`;
+  if (m.role === "user") return `<div class="msg user"><div class="msg-role">You</div>
+    ${m.images && m.images.length ? `<div class="msg-imgs">${m.images.map((u) => `<img src="${esc(u)}" alt="">`).join("")}</div>` : ""}
+    ${m.content ? `<div class="msg-body">${esc(m.content)}</div>` : ""}</div>`;
   const { thinking, answer } = splitThink(m);
   const thinkingNow = m.streaming && !answer;
   return `<div class="msg assistant" id="msg-${i}"><div class="msg-role">${esc(m.model || "Assistant")}</div>
@@ -873,16 +890,23 @@ async function pgSend() {
   if (state.pgAbort) return;
   const input = $("#pg-text");
   const text = (input?.value || "").trim();
-  if (!text) return;
+  const images = state.pgImages.slice();
+  if (!text && !images.length) return;
   readPgSettings();
   const s = state.pgSettings;
   const model = $("#pg-model").value;
   state.pgModel = model;
   const history = [];
   if (s.system) history.push({ role: "system", content: s.system });
-  for (const m of state.chat) history.push({ role: m.role, content: m.role === "assistant" ? splitThink(m).answer : m.content });
-  history.push({ role: "user", content: text });
-  state.chat.push({ role: "user", content: text });
+  const userContent = (m) => (m.images && m.images.length
+    ? [...(m.content ? [{ type: "text", text: m.content }] : []), ...m.images.map((u) => ({ type: "image_url", image_url: { url: u } }))]
+    : m.content);
+  for (const m of state.chat) history.push({ role: m.role, content: m.role === "assistant" ? splitThink(m).answer : userContent(m) });
+  const userMsg = { role: "user", content: text, images };
+  history.push({ role: "user", content: userContent(userMsg) });
+  state.chat.push(userMsg);
+  state.pgImages = [];
+  renderAttach();
   const msg = { role: "assistant", content: "", reasoning: "", model, streaming: true };
   state.chat.push(msg);
   const idx = state.chat.length - 1;
@@ -964,8 +988,11 @@ async function renderEndpoints() {
   const js = `const res = await fetch("${base}/chat/completions", {\n  method: "POST",\n  headers: { "Content-Type": "application/json" },\n  body: JSON.stringify({\n    model: "${name}",\n    messages: [{ role: "user", content: "Hello!" }],\n  }),\n});\nconsole.log((await res.json()).choices[0].message.content);`;
   const snippet = (title, code) => `<div class="card"><div class="card-head"><h3>${esc(title)}</h3>
     <button class="btn sm" data-action="copy" data-text="${esc(code)}">Copy</button></div><pre class="code">${esc(code)}</pre></div>`;
+  const vis = models.data.find((m) => m.vision);
+  const visName = vis ? vis.id : "VISION_MODEL_NAME";
+  const pyVision = `import base64\n\nimg = base64.b64encode(open("photo.jpg", "rb").read()).decode()\nresp = client.chat.completions.create(\n    model="${visName}",\n    messages=[{"role": "user", "content": [\n        {"type": "text", "text": "What is in this image?"},\n        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{img}"}},\n    ]}],\n)\nprint(resp.choices[0].message.content)`;
   const shown = deps.filter((d) => ["starting", "ready", "stopping"].includes(d.status));
-  const rows = shown.length ? shown.map((d) => `<tr><td class="mono">${esc(d.served_name)}</td><td>${esc(d.engine_title)}</td>
+  const rows = shown.length ? shown.map((d) => `<tr><td class="mono">${esc(d.served_name)}${d.vision ? ` ${visionChip}` : ""}</td><td>${esc(d.engine_title)}</td>
       <td class="small muted">${esc(d.title)}</td><td><span class="badge ${statusClass(d.status)}">${esc(d.status)}</span></td>
       <td class="right"><button class="btn sm ghost" data-action="copy" data-text="${esc(d.served_name)}">Copy name</button></td></tr>`).join("")
     : `<tr><td colspan="5" class="muted small">No models are being served. Start one on the <a href="#serve">Serve</a> tab.</td></tr>`;
@@ -988,6 +1015,7 @@ async function renderEndpoints() {
     ${snippet("curl", curl)}
     ${snippet("Python (openai SDK)", py)}
     ${snippet("Python: streaming", pyStream)}
+    ${snippet(vis ? `Python: ask about an image (${vis.id} accepts images)` : "Python: ask about an image (needs a model with the Vision badge)", pyVision)}
     ${snippet("JavaScript (fetch)", js)}`;
 }
 
@@ -1003,6 +1031,498 @@ async function copyText(text) {
     ta.remove();
   }
   toast("Copied to clipboard");
+}
+
+/* ================================================================ Logs (Phase 5) */
+const fmtMs = (ms) => ms == null ? "—" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`;
+const fmtClock = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const fmtFull = (ts) => new Date(ts * 1000).toLocaleString();
+
+function reqStatus(r) {
+  if (r.status === 499) return `<span class="badge warn" title="${esc(r.error || "")}">stopped</span>`;
+  const bad = !r.status || r.status >= 400 || r.error;
+  return `<span class="badge ${bad ? "bad" : "ok"}" title="${esc(r.error || "")}">${r.status || "fail"}</span>`;
+}
+
+function logsQuery(extra = "") {
+  const f = state.lg;
+  return `model=${encodeURIComponent(f.model)}&status=${encodeURIComponent(f.status)}&q=${encodeURIComponent(f.q)}${extra}`;
+}
+
+function logRowsHtml(rows) {
+  if (!rows.length) return `<tr><td colspan="10" class="muted small">No requests ${state.lg.model || state.lg.status || state.lg.q ? "match these filters" : "yet. Send one from the Playground or any app using the endpoint"}.</td></tr>`;
+  return rows.map((r) => `<tr class="click" data-action="lg-open" data-id="${r.id}">
+    <td title="${esc(fmtFull(r.ts))}">${esc(fmtClock(r.ts))}</td>
+    <td class="mono">${esc(r.model || "—")}</td>
+    <td class="small">${esc(r.path || "")}${r.stream ? ` <span class="chip">stream</span>` : ""}${r.images ? ` <span class="chip hint">${r.images} img</span>` : ""}</td>
+    <td>${reqStatus(r)}</td>
+    <td class="num">${fmtMs(r.ttft_ms)}</td>
+    <td class="num">${fmtMs(r.total_ms)}</td>
+    <td class="num">${r.prompt_tokens ?? "—"} → ${r.completion_tokens ?? "—"}</td>
+    <td class="num">${r.tps != null ? r.tps.toFixed(1) : "—"}</td>
+    <td class="small muted mono">${esc(r.client || "")}</td></tr>`).join("");
+}
+
+const LOG_HEAD = `<tr><th>Time</th><th>Model</th><th>Endpoint</th><th>Status</th><th class="num">First token</th>
+  <th class="num">Total</th><th class="num">Tokens in → out</th><th class="num">Tokens/s</th><th>Client</th></tr>`;
+
+function inflightText(inf) {
+  const e = Object.entries(inf || {});
+  return e.length ? `In progress now: ${e.map(([m, n]) => `${esc(m)} ×${n}`).join(", ")}` : "No requests in progress.";
+}
+
+async function renderLogs() {
+  const f = state.lg;
+  const d = await api(`/api/requests?limit=100&${logsQuery()}`);
+  f.rows = d.rows; f.more = d.more; f.paged = false;
+  const on = d.log_content;
+  return `
+    <div class="row gap wrap filters">
+      <select id="lg-model" style="width:auto"><option value="">All models</option>${d.models.map((m) =>
+        `<option value="${esc(m)}" ${m === f.model ? "selected" : ""}>${esc(m)}</option>`).join("")}</select>
+      <select id="lg-status" style="width:auto">${[["", "All results"], ["ok", "Succeeded"], ["error", "Errors only"]].map(([v, l]) =>
+        `<option value="${v}" ${v === f.status ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <input id="lg-q" class="grow" style="min-width:220px" placeholder="Search prompts, answers, errors, client IP (Enter)" value="${esc(f.q)}">
+      <button class="btn" data-action="lg-refresh">Refresh</button>
+      <a class="btn ghost" href="/api/requests.csv?${logsQuery()}" download>Export CSV</a>
+      <button class="btn ghost danger" data-action="lg-clear">Clear log</button>
+    </div>
+    <div class="card">
+      <div class="row between gap">
+        <div><b>Save prompt &amp; answer text</b> <span class="badge ${on ? "ok" : ""}">${on ? "On" : "Off"}</span>
+          <div class="small muted">Off: only timings, token counts and errors are logged. On: the text of each request and answer is stored too
+          (searchable, visible when you click a row). Images are never stored. Entries older than 30 days are deleted.</div></div>
+        <button class="btn sm" data-action="lg-content" data-on="${on ? "0" : "1"}">${on ? "Turn off" : "Turn on"}</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row between" style="margin-bottom:8px"><span class="small muted" id="lg-inflight">${inflightText(d.inflight)}</span>
+        <span class="small muted">Click a row for details · updates every 4 s</span></div>
+      <div class="table-wrap"><table class="log-table">${LOG_HEAD}<tbody id="lg-body">${logRowsHtml(d.rows)}</tbody></table></div>
+      <div id="lg-more" style="margin-top:10px">${d.more ? `<button class="btn sm ghost" data-action="lg-older">Load older</button>` : ""}</div>
+    </div>`;
+}
+
+async function updateLogs() {
+  const f = state.lg;
+  if (f.paged) return;  // the user is reading older pages: don't jump
+  const d = await api(`/api/requests?limit=100&${logsQuery()}`);
+  const body = $("#lg-body");
+  if (!body) return;
+  const html = logRowsHtml(d.rows);
+  if (html !== f.lastRows) { body.innerHTML = html; f.lastRows = html; }
+  f.rows = d.rows;
+  $("#lg-inflight").innerHTML = inflightText(d.inflight);
+  $("#lg-more").innerHTML = d.more ? `<button class="btn sm ghost" data-action="lg-older">Load older</button>` : "";
+}
+
+async function logsOlder() {
+  const f = state.lg;
+  const last = f.rows[f.rows.length - 1];
+  if (!last) return;
+  const d = await api(`/api/requests?limit=100&before_id=${last.id}&${logsQuery()}`);
+  f.rows = f.rows.concat(d.rows);
+  f.paged = true;
+  $("#lg-body").insertAdjacentHTML("beforeend", logRowsHtml(d.rows));
+  $("#lg-more").innerHTML = (d.more ? `<button class="btn sm ghost" data-action="lg-older">Load older</button> ` : "")
+    + `<button class="btn sm ghost" data-action="lg-refresh">Back to newest (resume live updates)</button>`;
+}
+
+function prettyJson(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+async function openRequest(id) {
+  const r = await api(`/api/requests/${id}`);
+  const kv = [
+    ["Time", fmtFull(r.ts)], ["Model", r.model], ["Engine", ENGINE_TITLES[r.engine] || r.engine],
+    ["Endpoint", `/v1/${r.path}${r.stream ? " (streaming)" : ""}`], ["Status", r.status],
+    ["First token", fmtMs(r.ttft_ms)], ["Total time", fmtMs(r.total_ms)],
+    ["Prompt tokens", r.prompt_tokens ?? "—"], ["Answer tokens", r.completion_tokens ?? "—"],
+    ["Speed", r.tps != null ? `${r.tps.toFixed(1)} tokens/s` : "—"], ["Images", r.images || 0], ["Client", r.client || "—"],
+  ];
+  openModal(`<div class="modal-head"><h2>Request #${r.id}</h2><button class="btn ghost" data-action="close-modal">Close</button></div>
+    <div class="kv" style="grid-template-columns:110px 1fr 110px 1fr">${kv.map(([k, v]) => `<div>${esc(k)}</div><div>${esc(v)}</div>`).join("")}</div>
+    ${r.error ? `<div class="err-box" style="white-space:pre-wrap">${esc(r.error)}</div>` : ""}
+    ${r.request || r.response ? `
+      <div class="section-title">Request</div><pre class="code" style="max-height:300px">${esc(prettyJson(r.request || ""))}</pre>
+      <div class="section-title">Answer</div><pre class="code" style="max-height:300px;white-space:pre-wrap">${esc(r.response || "")}</pre>`
+      : `<p class="small muted">The prompt and answer text weren't saved for this request. Turn on <b>Save prompt &amp; answer text</b> on this tab to keep them for new requests.</p>`}`, "wide");
+}
+
+/* ================================================================ Metrics (Phase 5) */
+// Series colors: validated (CVD + contrast) against the panel surface #161921. Errors use the status red.
+const CH = { s: ["#338ced", "#e76624", "#00a888"], bad: "#dc3c3d", grid: "#272c38", axis: "#3a4150", ink2: "#8a92a6" };
+const RANGE_LABELS = { "15m": "15 min", "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "7d": "7 days" };
+const charts = new Map();
+const GB = 1024 ** 3;
+
+function niceMax(v) {
+  if (!(v > 0)) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (v <= m * p + 1e-9) return m * p;
+  return 10 * p;
+}
+function axisTime(t, span) {
+  const d = new Date(t * 1000);
+  if (span > 2 * 86400) return d.toLocaleDateString([], { weekday: "short", day: "numeric" });
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+const roundTop = (x, y, w, h, r) => {
+  r = Math.max(0, Math.min(r, w / 2, h));
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+};
+
+/* c = {id, kind: "line"|"stack", xs: [unix s], domain: [t0, t1], step?, gap?, yMax?, fmt, series: [{name, color, values}]} */
+function chartSvg(c) {
+  const W = 600, H = 200, L = 48, T = 12, B = 24;
+  const multi = c.series.length > 1;
+  const R = c.kind === "line" ? 64 : 12;
+  const pw = W - L - R, ph = H - T - B;
+  const [x0, x1] = c.domain;
+  const X = (t) => L + ((t - x0) / (x1 - x0)) * pw;
+  let maxV = 0;
+  if (c.kind === "stack") c.xs.forEach((_, i) => { maxV = Math.max(maxV, c.series.reduce((a, s) => a + (s.values[i] || 0), 0)); });
+  else c.series.forEach((s) => s.values.forEach((v) => { if (v != null && v > maxV) maxV = v; }));
+  const yMax = c.yMax || niceMax(maxV);
+  const Y = (v) => T + ph - (Math.min(v, yMax) / yMax) * ph;
+  Object.assign(c, { W, H, L, R, T, B, pw, ph, X, Y, yMax });
+  const hasData = c.series.some((s) => s.values.some((v) => v != null && v > 0));
+  let g = "";
+  for (const f of [0, 0.5, 1]) {
+    const y = Y(yMax * f);
+    g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${f === 0 ? CH.axis : CH.grid}" stroke-width="1"/>`;
+    g += `<text x="${L - 6}" y="${y + 4}" text-anchor="end" class="ch-tick">${esc(c.fmt(yMax * f, true))}</text>`;
+  }
+  const span = x1 - x0;
+  for (let k = 0; k <= 4; k++) {
+    const t = x0 + (span * k) / 4;
+    g += `<text x="${X(t)}" y="${H - 6}" text-anchor="${k === 0 ? "start" : k === 4 ? "end" : "middle"}" class="ch-tick">${esc(axisTime(t, span))}</text>`;
+  }
+  let marks = "";
+  if (c.kind === "stack") {
+    const band = (c.step / span) * pw;
+    const bw = Math.max(2, Math.min(24, band * 0.72));
+    c.bw = bw;
+    c.xs.forEach((t, i) => {
+      let base = Y(0), first = true;
+      const segs = c.series.map((s) => s.values[i] || 0);
+      const lastIdx = segs.reduce((a, v, k) => (v > 0 ? k : a), -1);
+      segs.forEach((v, k) => {
+        if (v <= 0) return;
+        const full = (Math.min(v, yMax) / yMax) * ph;
+        const gap = first ? 0 : 2;
+        const h = Math.max(1, full - gap);
+        const y = base - gap - h;
+        const x = X(t) - bw / 2;
+        marks += k === lastIdx ? `<path d="${roundTop(x, y, bw, h, 4)}" fill="${c.series[k].color}"/>`
+          : `<rect x="${x}" y="${y}" width="${bw}" height="${h}" fill="${c.series[k].color}"/>`;
+        base = y;
+        first = false;
+      });
+    });
+  } else {
+    const labels = [];
+    c.series.forEach((s) => {
+      let d = "", prev = null, lastPt = null;
+      const pts = c.xs.map((t, i) => (s.values[i] == null ? null : [X(t), Y(s.values[i]), t]));
+      pts.forEach((p, i) => {
+        if (!p) { prev = null; return; }
+        const brk = !prev || (c.gap && p[2] - prev[2] > c.gap);
+        d += `${brk ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+        const next = pts[i + 1];
+        const isolated = brk && (!next || (c.gap && next[2] - p[2] > c.gap));
+        if (isolated) marks += `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.color}" stroke="#161921" stroke-width="2"/>`;
+        prev = p;
+        lastPt = { p, v: s.values[i] };
+      });
+      if (d) marks += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if (lastPt) labels.push({ y: lastPt.p[1], text: multi ? s.name : c.fmt(lastPt.v) });
+    });
+    labels.sort((a, b) => a.y - b.y);
+    let lastY = -99;
+    for (const l of labels) {  // direct labels at the line ends; skipped when they would collide
+      if (l.y - lastY < 13) continue;
+      marks += `<text x="${W - R + 6}" y="${l.y + 4}" class="ch-end">${esc(l.text)}</text>`;
+      lastY = l.y;
+    }
+  }
+  const empty = hasData ? "" : `<text x="${L + pw / 2}" y="${T + ph / 2}" text-anchor="middle" class="ch-empty">${esc(c.empty || "No data in this time range yet")}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${esc(c.title || "")}">
+    ${g}${marks}${empty}
+    <rect class="ch-band" x="0" y="${T}" width="0" height="${ph}" fill="#ffffff" opacity="0.06" visibility="hidden"/>
+    <line class="ch-xh" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="${CH.ink2}" stroke-width="1" visibility="hidden"/>
+    <rect class="ch-hit" data-chart="${esc(c.id)}" x="${L}" y="${T}" width="${pw}" height="${ph}" fill="transparent" tabindex="0"/>
+  </svg>`;
+}
+
+function chartCard(c) {
+  charts.set(c.id, c);
+  const legend = c.series.length > 1 ? `<div class="ch-legend">${c.series.map((s) =>
+    `<span><i class="${c.kind === "stack" ? "sq" : "ln"}" style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div>` : "";
+  const rows = c.xs.map((t, i) => [t, c.series.map((s) => s.values[i])]).filter(([, vs]) => vs.some((v) => v != null && v !== 0));
+  const table = `<details class="ch-table"><summary>Show as table</summary><div class="table-wrap" style="max-height:220px;overflow-y:auto"><table>
+    <tr><th>Time</th>${c.series.map((s) => `<th class="num">${esc(s.name)}</th>`).join("")}</tr>
+    ${rows.length ? rows.slice().reverse().map(([t, vs]) => `<tr><td>${esc(fmtFull(t))}</td>${vs.map((v) => `<td class="num">${v == null ? "—" : esc(c.fmt(v))}</td>`).join("")}</tr>`).join("")
+      : `<tr><td colspan="${c.series.length + 1}" class="muted small">No data</td></tr>`}</table></div></details>`;
+  return `<div class="card chart-card"><div class="ch-title">${esc(c.title)}</div>
+    ${c.sub ? `<div class="small muted">${esc(c.sub)}</div>` : ""}${legend}${chartSvg(c)}${table}</div>`;
+}
+
+function chartTip() {
+  let tip = $("#chart-tip");
+  if (!tip) { tip = document.createElement("div"); tip.id = "chart-tip"; tip.className = "chart-tip"; document.body.appendChild(tip); }
+  return tip;
+}
+
+function nearestIndex(xs, t) {
+  let best = -1, bd = Infinity;
+  xs.forEach((x, i) => { const dd = Math.abs(x - t); if (dd < bd) { bd = dd; best = i; } });
+  return best;
+}
+
+function showChartPoint(hit, c, i, clientX, clientY) {
+  const svg = hit.ownerSVGElement;
+  if (i < 0 || i >= c.xs.length) return hideChartPoint(hit);
+  const x = c.X(c.xs[i]);
+  if (c.kind === "stack") {
+    const band = svg.querySelector(".ch-band");
+    const w = Math.max(c.bw + 6, 10);
+    band.setAttribute("x", x - w / 2); band.setAttribute("width", w); band.setAttribute("visibility", "visible");
+  } else {
+    const xh = svg.querySelector(".ch-xh");
+    xh.setAttribute("x1", x); xh.setAttribute("x2", x); xh.setAttribute("visibility", "visible");
+  }
+  const tip = chartTip();
+  tip.replaceChildren();
+  const head = document.createElement("div");
+  head.className = "tip-head";
+  const t = c.xs[i];
+  head.textContent = c.step ? `${fmtFull(t - c.step / 2)} – ${new Date((t + c.step / 2) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : fmtFull(t);
+  tip.appendChild(head);
+  c.series.forEach((s) => {
+    const row = document.createElement("div");
+    row.className = "tip-row";
+    const key = document.createElement("i");
+    key.style.background = s.color;
+    const val = document.createElement("b");
+    val.textContent = s.values[i] == null ? "—" : c.fmt(s.values[i]);
+    const name = document.createElement("span");
+    name.textContent = s.name;
+    row.append(key, val, name);
+    tip.appendChild(row);
+  });
+  const r = svg.getBoundingClientRect();
+  const px = clientX ?? (r.left + (x / c.W) * r.width);
+  const py = clientY ?? (r.top + r.height / 3);
+  tip.style.display = "block";
+  const tw = tip.offsetWidth;
+  tip.style.left = `${Math.min(window.innerWidth - tw - 8, px + 14)}px`;
+  tip.style.top = `${Math.max(8, py - 10)}px`;
+  hit.dataset.idx = i;
+}
+
+function hideChartPoint(hit) {
+  const svg = hit.ownerSVGElement;
+  svg.querySelector(".ch-xh").setAttribute("visibility", "hidden");
+  svg.querySelector(".ch-band").setAttribute("visibility", "hidden");
+  chartTip().style.display = "none";
+  delete hit.dataset.idx;
+}
+
+function bindCharts(root) {
+  root.querySelectorAll(".ch-hit").forEach((hit) => {
+    const pick = (e) => {
+      const c = charts.get(hit.dataset.chart);
+      if (!c) return;
+      const r = hit.ownerSVGElement.getBoundingClientRect();
+      const sx = ((e.clientX - r.left) / r.width) * c.W;
+      const t = c.domain[0] + ((sx - c.L) / c.pw) * (c.domain[1] - c.domain[0]);
+      showChartPoint(hit, c, nearestIndex(c.xs, t), e.clientX, e.clientY);
+    };
+    hit.addEventListener("pointermove", pick);
+    hit.addEventListener("pointerleave", () => hideChartPoint(hit));
+    hit.addEventListener("blur", () => hideChartPoint(hit));
+    hit.addEventListener("focus", () => { const c = charts.get(hit.dataset.chart); if (c && c.xs.length) showChartPoint(hit, c, c.xs.length - 1); });
+    hit.addEventListener("keydown", (e) => {
+      const c = charts.get(hit.dataset.chart);
+      if (!c || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+      e.preventDefault();
+      const cur = hit.dataset.idx != null ? +hit.dataset.idx : c.xs.length - 1;
+      showChartPoint(hit, c, Math.max(0, Math.min(c.xs.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1))));
+    });
+  });
+}
+
+const fmtSec = (v) => v == null ? "—" : v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(v < 10 ? 2 : 1)} s`;
+const fmtInt = (v) => v == null ? "—" : v >= 1000 ? fmtNum(Math.round(v)) : String(Math.round(v * 10) / 10);
+const tile = (label, value, sub = "") => `<div class="card tile"><div class="tile-label">${esc(label)}</div>
+  <div class="tile-value">${value}</div>${sub ? `<div class="small muted">${sub}</div>` : ""}</div>`;
+
+function metricsBody(d) {
+  charts.clear();
+  const s = d.summary;
+  const n = d.series.length;
+  const domain = [d.start, d.start + n * d.step];
+  const xs = d.series.map((b) => b.t + d.step / 2);
+  const stepTxt = d.step >= 3600 ? `${d.step / 3600} h` : d.step >= 60 ? `${d.step / 60} min` : `${d.step} s`;
+  const col = (k, f = (v) => v) => d.series.map((b) => (b[k] == null ? null : f(b[k])));
+  const inflight = Object.values(d.inflight || {}).reduce((a, v) => a + v, 0);
+  const tiles = `<div class="tiles">
+    ${tile("Requests", fmtNum(s.requests), `in the last ${RANGE_LABELS[d.range]}`)}
+    ${tile("Errors", s.error_rate == null ? "—" : `${(s.error_rate * 100).toFixed(s.error_rate < 0.1 ? 1 : 0)}%`, `${s.errors} failed`)}
+    ${tile("Generation speed", s.tps_avg == null ? "—" : `${s.tps_avg} <small>tok/s</small>`, "average per request")}
+    ${tile("First token", fmtSec(s.ttft_p50 == null ? null : s.ttft_p50 / 1000), s.ttft_p95 == null ? "median" : `median · p95 ${fmtSec(s.ttft_p95 / 1000)}`)}
+    ${tile("Response time", fmtSec(s.lat_p50 == null ? null : s.lat_p50 / 1000), s.lat_p95 == null ? "median" : `median · p95 ${fmtSec(s.lat_p95 / 1000)}`)}
+    ${tile("Tokens", fmtNum(s.tokens_out), `generated · ${fmtNum(s.tokens_in)} in prompts`)}
+    ${tile("In progress", String(inflight), "requests right now")}
+  </div>`;
+
+  const reqChart = chartCard({ id: "requests", title: "Requests", sub: `per ${stepTxt}`, kind: "stack", xs, domain, step: d.step,
+    fmt: (v) => fmtInt(v), empty: "No requests in this time range yet",
+    series: [{ name: "Succeeded", color: CH.s[0], values: d.series.map((b) => b.requests - b.errors) },
+             { name: "Errors", color: CH.bad, values: col("errors") }] });
+  const tputChart = chartCard({ id: "throughput", title: "Throughput", sub: `generated tokens per second, all requests (averaged per ${stepTxt})`,
+    kind: "line", xs, domain, fmt: (v) => fmtInt(v),
+    series: [{ name: "tokens/s", color: CH.s[0], values: d.series.map((b) => (b.requests ? b.throughput : null)) }] });
+  const ttftChart = chartCard({ id: "ttft", title: "Time to first token", sub: "how long until the answer starts", kind: "line", xs, domain,
+    fmt: (v) => fmtSec(v),
+    series: [{ name: "median", color: CH.s[0], values: col("ttft_p50", (v) => v / 1000) },
+             { name: "p95", color: CH.s[1], values: col("ttft_p95", (v) => v / 1000) }] });
+  const latChart = chartCard({ id: "latency", title: "Response time", sub: "full request, start to last token", kind: "line", xs, domain,
+    fmt: (v) => fmtSec(v),
+    series: [{ name: "median", color: CH.s[0], values: col("lat_p50", (v) => v / 1000) },
+             { name: "p95", color: CH.s[1], values: col("lat_p95", (v) => v / 1000) }] });
+
+  const sm = d.samples || [];
+  const sx = sm.map((p) => p.t);
+  const gap = (d.sample_every || 5) * 3;
+  const nGpu = Math.min(3, Math.max(0, ...sm.map((p) => (p.gpus || []).length)));
+  const gpuName = (k) => (nGpu > 1 ? `GPU ${k}` : "GPU");
+  const memTotal = Math.max(0, ...sm.flatMap((p) => (p.gpus || []).map((g) => g.mem_total || 0)));
+  const sampNote = "sampled every 5 s since the panel started";
+  const gpuUtil = chartCard({ id: "gpu-util", title: "GPU utilization", sub: sampNote, kind: "line", xs: sx, domain, gap, yMax: 100,
+    fmt: (v) => `${Math.round(v)}%`, empty: "No GPU samples yet",
+    series: Array.from({ length: Math.max(1, nGpu) }, (_, k) => ({ name: gpuName(k), color: CH.s[k],
+      values: sm.map((p) => (p.gpus[k] ? p.gpus[k].util : null)) })) });
+  const gpuMem = chartCard({ id: "gpu-mem", title: "GPU memory used", sub: memTotal ? `of ${fmtBytes(memTotal)} per GPU` : sampNote,
+    kind: "line", xs: sx, domain, gap, yMax: memTotal ? memTotal / GB : undefined, fmt: (v) => `${v.toFixed(v < 10 ? 1 : 0)} GB`, empty: "No GPU samples yet",
+    series: Array.from({ length: Math.max(1, nGpu) }, (_, k) => ({ name: gpuName(k), color: CH.s[k],
+      values: sm.map((p) => (p.gpus[k] && p.gpus[k].mem_used != null ? p.gpus[k].mem_used / GB : null)) })) });
+
+  const eng = (p, key, agg) => {
+    const vals = Object.entries(p.engines || {}).filter(([m]) => !state.mx.model || m === state.mx.model).map(([, g]) => g[key]).filter((v) => v != null);
+    return vals.length ? vals.reduce(agg) : null;
+  };
+  const hasEngine = sm.some((p) => Object.keys(p.engines || {}).length);
+  const queue = chartCard({ id: "queue", title: "Engine queue", sub: "requests being generated vs waiting for a slot (vLLM, llama.cpp)", kind: "line",
+    xs: sx, domain, gap, fmt: (v) => fmtInt(v), empty: hasEngine ? "Idle" : "No vLLM or llama.cpp model is serving",
+    series: [{ name: "running", color: CH.s[0], values: sm.map((p) => eng(p, "running", (a, b) => a + b)) },
+             { name: "waiting", color: CH.s[1], values: sm.map((p) => eng(p, "waiting", (a, b) => a + b)) }] });
+  const kv = chartCard({ id: "kv", title: "KV cache used", sub: "context memory in use; near 100% means new requests must wait", kind: "line",
+    xs: sx, domain, gap, yMax: 100, fmt: (v) => `${v.toFixed(v < 10 ? 1 : 0)}%`, empty: hasEngine ? "Idle" : "No vLLM or llama.cpp model is serving",
+    series: [{ name: "KV cache", color: CH.s[0], values: sm.map((p) => { const v = eng(p, "kv_cache", Math.max); return v == null ? null : v * 100; }) }] });
+
+  const models = d.models.length ? d.models.map((m) => `<tr><td class="mono">${esc(m.model)}</td><td class="num">${m.requests}</td>
+      <td class="num">${m.errors}</td><td class="num">${fmtNum(m.tokens_in)}</td><td class="num">${fmtNum(m.tokens_out)}</td>
+      <td class="num">${m.tps_avg ?? "—"}</td><td class="num">${fmtSec(m.ttft_p50 == null ? null : m.ttft_p50 / 1000)}</td></tr>`).join("")
+    : `<tr><td colspan="7" class="muted small">No requests in this time range.</td></tr>`;
+  return `${tiles}
+    <div class="section-title">API traffic</div>
+    <div class="grid two">${reqChart}${tputChart}${ttftChart}${latChart}</div>
+    <div class="section-title">GPU and engines</div>
+    <div class="grid two">${gpuUtil}${gpuMem}${queue}${kv}</div>
+    <div class="section-title">By model</div>
+    <div class="card"><div class="table-wrap"><table>
+      <tr><th>Model</th><th class="num">Requests</th><th class="num">Errors</th><th class="num">Prompt tokens</th>
+        <th class="num">Generated tokens</th><th class="num">Avg tok/s</th><th class="num">Median first token</th></tr>${models}</table></div></div>
+    <p class="small muted">Request numbers come from the <code>/v1</code> gateway log (kept 30 days). GPU and engine charts are kept in memory for 24 hours and restart empty when the panel restarts.</p>`;
+}
+
+async function renderMetrics() {
+  const m = state.mx;
+  const d = await api(`/api/metrics?range=${m.range}&model=${encodeURIComponent(m.model)}`);
+  m.data = d;
+  const models = Array.from(new Set([...(d.all_models || []), ...(m.model ? [m.model] : [])]));
+  return `<div class="row gap wrap filters">
+      <div class="segmented" style="margin:0">${Object.entries(RANGE_LABELS).map(([k, l]) =>
+        `<button class="${k === m.range ? "active" : ""}" data-action="mx-range" data-range="${k}">${l}</button>`).join("")}</div>
+      <select id="mx-model" style="width:auto"><option value="">All models</option>${models.map((x) =>
+        `<option value="${esc(x)}" ${x === m.model ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+      <span class="small muted">Updates every 5 s</span>
+    </div>
+    <div id="mx-body">${metricsBody(d)}</div>`;
+}
+function afterMetrics() { bindCharts($("#view")); }
+
+async function updateMetrics() {
+  const m = state.mx;
+  if ($("#chart-tip")?.style.display === "block") return;  // don't redraw under the reader's pointer
+  const d = await api(`/api/metrics?range=${m.range}&model=${encodeURIComponent(m.model)}`);
+  const el = $("#mx-body");
+  if (!el) return;
+  el.innerHTML = metricsBody(d);
+  bindCharts(el);
+}
+
+/* ================================================================ Playground images (vision) */
+function loadImageFile(file, max = 1568) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.width * k));
+      c.height = Math.max(1, Math.round(img.height * k));
+      const g = c.getContext("2d");
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.88));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(`${file.name || "Pasted file"} is not an image the browser can read`)); };
+    img.src = url;
+  });
+}
+
+async function addImages(files) {
+  const list = Array.from(files || []).filter((f) => f.type.startsWith("image/"));
+  if (!list.length) return;
+  if (!state.pgVision[state.pgModel]) toast(`${state.pgModel} may not accept images. Pick a model with the Vision badge if the answer ignores the image.`, "info", 7000);
+  for (const f of list.slice(0, 8)) {
+    try { state.pgImages.push(await loadImageFile(f)); } catch (e) { toast(e.message, "bad"); }
+  }
+  renderAttach();
+}
+
+function renderAttach() {
+  const el = $("#pg-attach");
+  if (!el) return;
+  el.innerHTML = state.pgImages.map((u, i) => `<div class="thumb"><img src="${esc(u)}" alt="attached image ${i + 1}">
+    <button class="thumb-x" data-action="pg-unattach" data-i="${i}" title="Remove">×</button></div>`).join("");
+  el.style.display = state.pgImages.length ? "flex" : "none";
+}
+
+function visionNote(model) {
+  return state.pgVision[model]
+    ? `<span class="badge ok">Vision</span> <span class="small muted">This model reads images: attach, paste or drop them into the chat.</span>`
+    : `<span class="small muted">Text-only model. To ask about images, serve a model with the <b>Vision</b> badge (see the Model Library's vision group).</span>`;
+}
+
+function bindPlaygroundDrops() {
+  const main = $(".pg-main");
+  if (!main || main.dataset.bound) return;
+  main.dataset.bound = "1";
+  main.addEventListener("dragover", (e) => { e.preventDefault(); main.classList.add("drop"); });
+  main.addEventListener("dragleave", () => main.classList.remove("drop"));
+  main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); addImages(e.dataTransfer.files); });
+  $("#pg-text").addEventListener("paste", (e) => {
+    const files = Array.from(e.clipboardData?.items || []).filter((it) => it.kind === "file").map((it) => it.getAsFile()).filter(Boolean);
+    if (files.length) { e.preventDefault(); addImages(files); }
+  });
+  $("#pg-file").addEventListener("change", (e) => { addImages(e.target.files); e.target.value = ""; });
 }
 
 /* ================================================================ modals + logs */
@@ -1105,6 +1625,23 @@ document.addEventListener("click", async (e) => {
       case "lib-source": state.libSource = d.source; refresh(); break;
       case "hf-search": await doSearch(); break;
       case "hf-open": await openRepo(d.repo); break;
+      case "pg-attach": $("#pg-file")?.click(); break;
+      case "pg-unattach": state.pgImages.splice(+d.i, 1); renderAttach(); break;
+      case "lg-open": await openRequest(d.id); break;
+      case "lg-refresh": state.lg.paged = false; await refresh(true); break;
+      case "lg-older": await logsOlder(); break;
+      case "lg-clear":
+        if (!confirm("Delete every logged request? Metrics charts for past requests will be empty too.")) break;
+        await api("/api/requests", { method: "DELETE" });
+        toast("Request log cleared", "ok");
+        await refresh(true);
+        break;
+      case "lg-content":
+        await api("/api/settings", { method: "PUT", body: { log_content: d.on } });
+        toast(d.on === "1" ? "Prompt and answer text will be saved for new requests" : "Text logging turned off", "ok");
+        await refresh(true);
+        break;
+      case "mx-range": state.mx.range = d.range; await refresh(true); break;
       case "versions-filter": {
         state.versionsFilter = d.filter;
         const v = state.versions.get(d.repo);
@@ -1207,6 +1744,7 @@ document.addEventListener("click", async (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeModal();
   if (e.key === "Enter" && e.target.id === "hf-q") doSearch();
+  if (e.key === "Enter" && e.target.id === "lg-q") { state.lg.q = e.target.value.trim(); state.lg.paged = false; refresh(true); }
   if (e.key === "Enter" && e.target.id === "ollama-name") doOllamaPull().catch((err) => toast(err.message, "bad", 8000));
   if (e.key === "Enter" && !e.shiftKey && e.target.id === "pg-text") { e.preventDefault(); pgSend(); }
 });
@@ -1215,7 +1753,18 @@ document.addEventListener("change", (e) => {
     state.serve.sel = selFor(state.serve.data, e.target.value, state.serve.sel && state.serve.sel.engine);
     rerenderServeForm();
   }
-  if (e.target.id === "pg-model") state.pgModel = e.target.value;
+  if (e.target.id === "pg-model") {
+    state.pgModel = e.target.value;
+    const v = $("#pg-vision");
+    if (v) v.innerHTML = visionNote(state.pgModel);
+  }
+  if (e.target.id === "lg-model" || e.target.id === "lg-status") {
+    state.lg[e.target.id === "lg-model" ? "model" : "status"] = e.target.value;
+    state.lg.q = ($("#lg-q")?.value || "").trim();
+    state.lg.paged = false;
+    refresh(true);
+  }
+  if (e.target.id === "mx-model") { state.mx.model = e.target.value; refresh(true); }
 });
 document.addEventListener("input", (e) => {
   if (e.target.id === "hf-q") state.searchQuery = e.target.value;

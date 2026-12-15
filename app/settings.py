@@ -39,6 +39,7 @@ DEFAULTS = {
     "tabby_python": "3.11",
     "llamacpp_ref": "",      # empty = master
     "ollama_context_length": "8192",
+    "log_content": "0",      # "1" = store prompt/response text in the request log
 }
 VALIDATORS = {
     "vllm_version": re.compile(r"^[\w.+\-]*$"),
@@ -47,6 +48,7 @@ VALIDATORS = {
     "llamacpp_ref": re.compile(r"^[\w.\-/]*$"),
     "hf_token": re.compile(r"^[\w\-]*$"),
     "ollama_context_length": re.compile(r"^\d{0,7}$"),
+    "log_content": re.compile(r"^[01]$"),
 }
 
 _lock = threading.RLock()

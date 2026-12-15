@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -12,7 +12,7 @@ from . import settings
 
 settings.ensure_dirs()
 
-from . import catalog, downloads, gateway, installer, jobs, ollama_daemon, serving, system  # noqa: E402
+from . import catalog, downloads, gateway, installer, jobs, ollama_daemon, reqlog, serving, system  # noqa: E402
 from .errors import UserError  # noqa: E402
 
 
@@ -20,7 +20,9 @@ from .errors import UserError  # noqa: E402
 async def lifespan(_app: FastAPI):
     jobs.manager.init()
     await serving.manager.init()
+    reqlog.start()
     yield
+    await reqlog.stop()
     await serving.manager.shutdown()  # engines keep running; the panel re-attaches on next start
     await gateway.close()
 
@@ -200,6 +202,37 @@ def deployment_log(dep_id: str, offset: int | None = None):
     return serving.manager.read_log(dep_id, offset)
 
 
+# ---------------------------------------------------------------- request log + metrics (Phase 5)
+@app.get("/api/requests")
+def list_requests(limit: int = 100, before_id: int | None = None, model: str = "", status: str = "", q: str = ""):
+    return reqlog.list_requests(limit, before_id, model, status, q)
+
+
+@app.get("/api/requests.csv")
+def requests_csv(model: str = "", status: str = "", q: str = ""):
+    return Response(reqlog.export_csv(model, status, q), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="requests.csv"'})
+
+
+@app.get("/api/requests/{rid}")
+def get_request(rid: int):
+    row = reqlog.get_request(rid)
+    if not row:
+        raise HTTPException(404, "Request not found")
+    return row
+
+
+@app.delete("/api/requests")
+def clear_requests():
+    reqlog.clear()
+    return {"cleared": True}
+
+
+@app.get("/api/metrics")
+def get_metrics(range: str = "1h", model: str = ""):  # noqa: A002 - query parameter name
+    return reqlog.metrics(range, model)
+
+
 # ---------------------------------------------------------------- gateway (Phase 4): /v1/*
 app.include_router(gateway.router)
 
@@ -212,6 +245,7 @@ class SettingsIn(BaseModel):
     tabby_python: str | None = None
     llamacpp_ref: str | None = None
     ollama_context_length: str | None = None
+    log_content: str | None = None
 
 
 @app.get("/api/settings")

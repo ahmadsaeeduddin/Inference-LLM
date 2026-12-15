@@ -202,6 +202,23 @@ def _bpw_of(branch: str) -> float | None:
     return float(m.group(1).replace("_", ".")) if m else None
 
 
+def _vision(cfg: dict, names: set[str], variants: list[dict], pipeline: str | None, tags: list[str]) -> tuple[bool, str | None]:
+    """Can this repo take images as input? (Returns flag + how to enable it.)"""
+    has_mmproj = any(v.get("mmproj") for v in variants)
+    weights_vision = bool(
+        cfg.get("vision_config") or cfg.get("visual") or cfg.get("vision_tower") or cfg.get("mm_vision_tower")
+        or "preprocessor_config.json" in names
+        or pipeline == "image-text-to-text" or "image-text-to-text" in tags)
+    has_weights = any(not v.get("format") == "gguf" for v in variants)
+    if has_mmproj:
+        return True, "GGUF: download the 'mmproj (vision add-on)' file too, then pick it on the Serve form (llama.cpp)."
+    if weights_vision and has_weights:
+        return True, "Image input works on vLLM with these weights as-is."
+    if weights_vision:
+        return False, "The original model sees images, but this repo has no mmproj file, so these GGUFs are text-only."
+    return False, None
+
+
 def _inspect(repo: str, revision: str | None) -> dict:
     api = _api()
     try:
@@ -321,6 +338,7 @@ def _inspect(repo: str, revision: str | None) -> dict:
         except Exception:  # noqa: BLE001
             lic = None
     lm = getattr(info, "last_modified", None)
+    vision, vision_note = _vision(cfg, names, variants, getattr(info, "pipeline_tag", None), info.tags or [])
     engines = sorted({e for v in variants for e in v["engines"]}, key=ENGINE_ORDER.index)
     return {
         "repo": info.id or repo, "revision": revision or "main", "sha": info.sha,
@@ -334,6 +352,7 @@ def _inspect(repo: str, revision: str | None) -> dict:
         "last_modified": lm.isoformat() if lm else None,
         "total_size": sum(s for _, s in files), "file_count": len(files),
         "engines": engines, "variants": variants, "warnings": warnings,
+        "vision": vision, "vision_note": vision_note,
         "gpu": {"name": gpu["gpus"][0]["name"] if gpu.get("gpus") else None,
                 "vram": gpu.get("max_gpu_vram") or 0, "count": len(gpu.get("gpus") or [])},
     }

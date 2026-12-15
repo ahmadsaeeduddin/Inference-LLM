@@ -8,9 +8,9 @@ groups:
     description: Uncensored fine-tunes from your notes. The panel checks each repo exists when it loads.
     models:
       - repo: huihui-ai/Huihui-Qwen3.8-27B-abliterated
-        notes: Full BF16 weights for vLLM. On 48 GB cards, serve with FP8 (on the fly).
+        notes: Full BF16 weights for vLLM. On 48 GB cards, serve with FP8 (on the fly). Also accepts images on vLLM.
       - repo: 0bserverx/Qwen3.8-27B-Heretic-Abliterated-Uncensored-GGUF
-        notes: GGUF quants for llama.cpp / Ollama. Q4_K_M suits 32 GB cards, Q8_0 suits 48 GB.
+        notes: GGUF quants for llama.cpp / Ollama. Q4_K_M suits 32 GB cards, Q8_0 suits 48 GB. Download the mmproj file too for image input.
       - repo: HauhauCS/Qwen3.6-35B-A3B-Uncensored-HauhauCS-Aggressive
         notes: 35B mixture-of-experts (3B active). Format is detected automatically.
 
@@ -23,3 +23,23 @@ groups:
         notes: Pre-quantized FP8, for vLLM. Same model at half the download size.
       - repo: unsloth/Qwen3-0.6B-GGUF
         notes: GGUF, for llama.cpp / Ollama.
+
+  - name: Vision models (image input)
+    description: These read images and answer about them. Use the Playground's image button to test. A "Vision" badge marks them.
+    models:
+      - repo: Qwen/Qwen2.5-VL-3B-Instruct
+        notes: Small vision test model (≈7.5 GB), for vLLM. Quick check that image input works.
+      - repo: Qwen/Qwen3-VL-8B-Instruct
+        notes: Strong 8B vision model, for vLLM (≈17 GB).
+      - repo: Qwen/Qwen3-VL-8B-Instruct-FP8
+        notes: Same model pre-quantized to FP8 (≈10 GB), for vLLM.
+      - repo: Qwen/Qwen3-VL-30B-A3B-Instruct-FP8
+        notes: 30B mixture-of-experts vision model in FP8 (≈31 GB). Fits a 48 GB card on vLLM; fast because only 3B is active.
+      - repo: huihui-ai/Huihui-Qwen3-VL-8B-Instruct-abliterated
+        notes: Uncensored (abliterated) Qwen3-VL 8B, for vLLM.
+      - repo: ggml-org/Qwen2.5-VL-7B-Instruct-GGUF
+        notes: GGUF for llama.cpp. Download one quant AND the mmproj file; the Serve form then turns image input on by itself.
+      - repo: unsloth/Qwen3-VL-8B-Instruct-GGUF
+        notes: Qwen3-VL 8B as GGUF for llama.cpp. Download a quant plus the mmproj file.
+      - repo: ggml-org/gemma-3-4b-it-GGUF
+        notes: Google Gemma 3 4B as GGUF (small, good at images). Download a quant plus the mmproj file.
