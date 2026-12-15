@@ -1,6 +1,7 @@
 """Inference-LLM control panel: FastAPI app serving the UI and the control API."""
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -8,8 +9,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.types import Receive, Scope, Send
 
-from . import settings
+from . import __version__, settings
 
 settings.ensure_dirs()
 
@@ -18,7 +20,7 @@ from .errors import UserError  # noqa: E402
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     jobs.manager.init()
     await serving.manager.init()
     reqlog.start()
@@ -28,7 +30,7 @@ async def lifespan(_app: FastAPI):
     await gateway.close()
 
 
-app = FastAPI(title="Inference-LLM Control Panel", lifespan=lifespan)
+app = FastAPI(title="Inference-LLM Control Panel", version=__version__, lifespan=lifespan)
 
 
 class _ApiCORS(CORSMiddleware):
@@ -36,7 +38,7 @@ class _ApiCORS(CORSMiddleware):
     origins (e.g. a local tool at http://127.0.0.1:8766) can call it from the
     browser. The control API (/api/*) stays same-origin."""
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope.get("path", "").startswith("/v1"):
             await super().__call__(scope, receive, send)
         else:

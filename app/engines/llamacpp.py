@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..errors import UserError
 from ..settings import ENGINES
 from .base import Engine
+
+if TYPE_CHECKING:
+    from ..serving import Deployment
 
 
 class LlamaCpp(Engine):
@@ -24,7 +29,7 @@ class LlamaCpp(Engine):
          "help": "Passed as-is, e.g. --temp 0.7 --top-k 20"},
     ]
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.bin = ENGINES / "llama.cpp" / "bin" / "llama-server"
 
     def installed(self) -> bool:
@@ -48,7 +53,7 @@ class LlamaCpp(Engine):
         self.extra_args(out["extra_args"])
         return out
 
-    def command(self, dep, port: int):
+    def command(self, dep: Deployment, port: int) -> tuple[list[str], dict, str | None]:
         o = dep.options
         cmd = [str(self.bin), "-m", dep.model_path, "--host", "127.0.0.1", "--port", str(port),
                "--alias", dep.served_name,

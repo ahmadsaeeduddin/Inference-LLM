@@ -1,0 +1,9 @@
+{
+  "hf_token": "",
+  "vllm_version": "",
+  "vllm_python": "3.12",
+  "tabby_python": "3.11",
+  "llamacpp_ref": "",
+  "ollama_context_length": "8192",
+  "log_content": "0"
+}

@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 import yaml
-from huggingface_hub import HfApi, hf_hub_download
+from huggingface_hub import HfApi, ModelInfo, hf_hub_download
 
 from . import settings, system
 from .errors import UserError
@@ -399,7 +399,7 @@ def _hints(model_id: str, tags: list[str]) -> list[str]:
 SEARCH_FORMATS = {"fp8": "FP8", "awq": "AWQ", "gptq": "GPTQ", "gguf": "GGUF", "exl2": "EXL2", "exl3": "EXL3"}
 
 
-def _row(m) -> dict:
+def _row(m: ModelInfo) -> dict:
     tags = list(getattr(m, "tags", None) or [])
     return {
         "id": m.id, "downloads": getattr(m, "downloads", None), "likes": getattr(m, "likes", None),

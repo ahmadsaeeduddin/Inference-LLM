@@ -7,6 +7,8 @@ import os
 import signal
 import subprocess
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 import httpx
 
@@ -225,7 +227,7 @@ async def has_model(name: str) -> bool:
         return False
 
 
-async def import_gguf(name: str, gguf_path: str, log_path, log) -> None:
+async def import_gguf(name: str, gguf_path: str, log_path: str | Path, log: Callable[[str], None]) -> None:
     """Import a downloaded GGUF into Ollama (`ollama create`). This copies the file into Ollama's store."""
     await ensure_running(force=True, restart_if_changed=True)
     if await has_model(name):

@@ -1,0 +1,8 @@
+# Shell scripts run on Linux pods: a Windows checkout must never turn them into CRLF
+# (that breaks bash with "$'\r': command not found").
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.gif binary
+*.jpg binary
+*.webp binary

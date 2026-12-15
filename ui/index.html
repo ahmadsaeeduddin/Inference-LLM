@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Inference-LLM Control Panel</title>
   <meta name="theme-color" content="#fbfcf8">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
   <div class="app">
@@ -26,6 +26,18 @@
   </div>
   <div id="modal-root"></div>
   <div id="toasts" role="status"></div>
-  <script src="app.js?v=10"></script>
+  <!-- One file per tab; plain scripts sharing globals. core.js first, main.js last (it boots the app). -->
+  <script src="js/core.js?v=11"></script>
+  <script src="js/overview.js?v=11"></script>
+  <script src="js/install.js?v=11"></script>
+  <script src="js/library.js?v=11"></script>
+  <script src="js/downloads.js?v=11"></script>
+  <script src="js/settings.js?v=11"></script>
+  <script src="js/serve.js?v=11"></script>
+  <script src="js/playground.js?v=11"></script>
+  <script src="js/endpoints.js?v=11"></script>
+  <script src="js/logs.js?v=11"></script>
+  <script src="js/metrics.js?v=11"></script>
+  <script src="js/main.js?v=11"></script>
 </body>
 </html>

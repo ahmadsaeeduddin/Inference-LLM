@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from ..errors import UserError
 from ..settings import ENGINES, STATE
 from .base import Engine
+
+if TYPE_CHECKING:
+    from ..serving import Deployment
 
 UNQUANTIZED = ("safetensors", "pytorch")
 
@@ -41,7 +46,7 @@ class VLLM(Engine):
          "help": "Passed as-is, e.g. --enable-prefix-caching --max-num-batched-tokens 8192"},
     ]
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.venv = ENGINES / "vllm" / ".venv"
 
     def installed(self) -> bool:
@@ -81,7 +86,7 @@ class VLLM(Engine):
         self.extra_args(out["extra_args"])
         return out
 
-    def command(self, dep, port: int):
+    def command(self, dep: Deployment, port: int) -> tuple[list[str], dict, str | None]:
         o = dep.options
         cmd = [str(self.venv / "bin" / "vllm"), "serve", dep.model_path,
                "--served-model-name", dep.served_name, "--host", "127.0.0.1", "--port", str(port),

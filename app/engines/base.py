@@ -3,8 +3,12 @@ from __future__ import annotations
 
 import shlex
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..errors import UserError
+
+if TYPE_CHECKING:
+    from ..serving import Deployment
 
 FORBIDDEN_EXTRA = {"--host", "--port"}
 
@@ -26,11 +30,11 @@ class Engine:
         """Default option values for this source on this GPU."""
         return {o["key"]: o.get("default") for o in self.options}
 
-    def command(self, dep, port: int) -> tuple[list[str], dict, str | None]:
+    def command(self, dep: Deployment, port: int) -> tuple[list[str], dict, str | None]:
         """(argv, extra env, cwd) to start the server."""
         raise NotImplementedError
 
-    def upstream(self, dep) -> tuple[str, str]:
+    def upstream(self, dep: Deployment) -> tuple[str, str]:
         """(base URL, model name to send upstream)."""
         return f"http://127.0.0.1:{dep.port}", dep.served_name
 

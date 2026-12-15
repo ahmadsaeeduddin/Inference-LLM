@@ -29,7 +29,7 @@ def clean_line(raw: str) -> str:
 
 
 class Job:
-    def __init__(self, kind: str, target: str, title: str, meta: dict | None = None):
+    def __init__(self, kind: str, target: str, title: str, meta: dict | None = None) -> None:
         self.id = uuid.uuid4().hex[:12]
         self.kind = kind
         self.target = target
@@ -114,7 +114,7 @@ def _signal(pid: int, sig: int) -> None:
         pass
 
 
-async def run_process(job: Job, cmd: list, env: dict | None = None, cwd=None, check: bool = True) -> int:
+async def run_process(job: Job, cmd: list, env: dict | None = None, cwd: str | Path | None = None, check: bool = True) -> int:
     """Run a command, streaming its output into the job log."""
     cmd = [str(c) for c in cmd]
     job.log("$ " + " ".join(cmd))
@@ -185,7 +185,7 @@ class JobManager:
         if on_done:
             job.on_done.extend(on_done)
 
-        async def wrapper():
+        async def wrapper() -> None:
             job.status = "running"
             job.started = time.time()
             self._save(job)

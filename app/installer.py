@@ -8,7 +8,7 @@ import time
 
 from . import ollama_daemon, system
 from .errors import ConflictError, NotFoundError
-from .jobs import manager, run_process
+from .jobs import Job, manager, run_process
 from .settings import ENGINES, REPO_DIR, subprocess_env
 
 SCRIPTS = REPO_DIR / "scripts" / "install"
@@ -132,7 +132,7 @@ async def install(name: str) -> dict:
     _checks.pop(name, None)
     job = manager.create("install", name, f"Install {meta['title']}")
 
-    async def run(j):
+    async def run(j: Job) -> None:
         await run_process(j, ["bash", SCRIPTS / f"{name}.sh"], env=subprocess_env(), cwd=REPO_DIR)
 
     manager.run(job, run, on_done=[lambda j: _checks.pop(name, None)])

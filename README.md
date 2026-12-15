@@ -1,6 +1,13 @@
 # Inference-LLM
 
 <p align="center">
+  <a href="https://github.com/ahmadsaeeduddin/Inference-LLM/actions/workflows/tests.yml"><img src="https://github.com/ahmadsaeeduddin/Inference-LLM/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-415816" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/python-3.12-415816" alt="Python 3.12">
+  <img src="https://img.shields.io/badge/engines-vLLM%20%C2%B7%20llama.cpp%20%C2%B7%20Ollama%20%C2%B7%20TabbyAPI-415816" alt="engines">
+</p>
+
+<p align="center">
   <img src="docs/showcase/showcase.gif" alt="Inference-LLM in 40 seconds: one-command setup, engine install, model library with VRAM fit, serving, a vision chat in the Playground, metrics, and the OpenAI-compatible endpoint" width="100%">
 </p>
 <p align="center"><sub>40-second tour. For full quality, open <a href="docs/showcase/index.html"><code>docs/showcase/index.html</code></a> in a browser (Space pauses, ← → jump between scenes). The data shown is sample data.</sub></p>
@@ -19,7 +26,7 @@ flags, no Docker images to rebuild.
 
 > **Status: in active development.** Built and tested on RunPod (NVIDIA A40 48 GB, RTX 6000 Ada /
 > L40 48 GB, 32 GB cards). Quick setup on other cloud GPU providers and on your own laptop or
-> workstation is the next target. See [Roadmap](#roadmap).
+> workstation is the next target. See [Development phase](#development-phase).
 
 ---
 
@@ -184,8 +191,12 @@ Engines (internal ports 9001–9099, reached only through the gateway)
 | `scripts/install/*.sh` | Per-engine installers |
 | `app/` | Backend: catalog and HF inspection, downloads, installer, serving, gateway, request log and metrics |
 | `app/engines/` | One adapter per engine (launch flags, health, defaults) |
+| `app/failures.py` | Turns engine crash logs into plain-English reasons |
 | `config/catalog.yaml` | Curated model catalog: edit to add your own |
-| `ui/` | Frontend |
+| `config/settings.example.json` | Every panel setting with its default |
+| `ui/` | Frontend: `index.html`, `style.css`, and `js/`, one plain script per tab (no build step) |
+| `tests/` | Unit tests (no GPU needed); run with `pytest` |
+| `docs/` | Guides: getting started, vision, API, configuration, troubleshooting |
 
 ## Operations
 
@@ -202,7 +213,17 @@ bash start.sh stop
 | `ILLM_PORT` | `7860` | Panel and gateway port |
 | `PANEL_PYTHON` | `3.12` | Python version for the panel venv |
 
-The Hugging Face token and request-content logging are set in the panel's **Settings**.
+The Hugging Face token and engine versions are set in the panel's **Settings**. See [docs/configuration.md](docs/configuration.md) for every option.
+
+## Documentation
+
+| Guide | |
+|---|---|
+| [Getting started](docs/getting-started.md) | From a fresh pod to a model answering on a public URL |
+| [Vision models](docs/vision.md) | Sending images to Qwen-VL, Gemma 3, Mistral Small and GLM-V |
+| [Using the API](docs/api.md) | Python, JavaScript, curl, streaming, thinking models |
+| [Configuration](docs/configuration.md) | Environment variables, settings, catalog, data layout |
+| [Troubleshooting](docs/troubleshooting.md) | Out of memory, failed starts, port in use, CORS, line endings |
 
 ## Supported hardware
 
@@ -214,16 +235,30 @@ The Hugging Face token and request-content logging are set in the panel's **Sett
 - **VRAM fit labels** are guidance only: the KV cache and context length also use VRAM.
 - **Not supported:** AMD/ROCm and Apple Silicon.
 
-## Roadmap
+## Development phase
+
+### Done
 
 - [x] One-command bootstrap, engine installer, model library, downloads
-- [x] Serving on vLLM, llama.cpp, Ollama; Playground; shareable endpoints
-- [x] Request logs, metrics charts, vision models
-- [ ] **Authentication**: API keys for `/v1`, password for the panel *(today the panel and API are open to anyone with the URL)*
-- [ ] **Quick setup beyond RunPod**: Vast.ai, Lambda, Paperspace, bare-metal servers
-- [ ] **Laptop / workstation mode**: tested WSL2 and desktop-Linux path, smaller default models
-- [ ] Audio and video input in the Playground
-- [ ] TabbyAPI end-to-end testing
+- [x] Serving on vLLM, llama.cpp and Ollama; Playground; shareable endpoints
+- [x] Request logs, metrics charts, vision (image input) models
+- [x] Plain-English reasons when an engine fails to start
+- [x] Unit tests with CI, docs, contributing guide, MIT license
+
+### Yet to be developed
+
+These are planned but **not built yet**. Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+| Feature | What it will do |
+|---|---|
+| **Authentication** | API keys for `/v1` (created and revoked in Settings), a password for the panel. *Today the panel and API are open to anyone with the URL.* |
+| **One-click RunPod template / Docker image** | Deploy from RunPod's template list without a terminal. The same image runs on Vast.ai, Lambda, Paperspace and bare-metal servers. |
+| **Laptop / workstation mode** | A tested path for desktop Linux and WSL2: smaller default models, with Ollama and llama.cpp first when VRAM is under 16 GB. |
+| **Multi-GPU control** | Choose which GPU each model runs on. Split one model across 2× / 4× GPUs (tensor parallel) from the Serve form. |
+| **More input types** | Audio (speech-to-text models) and video input in the Playground and the API. |
+| **Usage per API key** | Token and request counts per key, for sharing one pod between people or apps. |
+| **Real screenshots** | Screenshots from a live pod next to the animated tour. |
+| **TabbyAPI end-to-end testing** | Verify EXL2 / EXL3 serving on a real pod. |
 
 ## Security notice
 
@@ -231,7 +266,12 @@ There is **no authentication yet**. Anyone who has your pod URL can use the pane
 
 - Don't put a pod with this panel on a URL you share publicly until API keys land.
 - Stop the pod when you're not using it.
+- Details and how to report a vulnerability: [SECURITY.md](SECURITY.md).
+
+## Contributing
+
+Bug reports, catalog additions and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md); security issues go through [SECURITY.md](SECURITY.md). Changes are listed in the [changelog](CHANGELOG.md).
 
 ## License
 
-No license has been chosen yet. All rights reserved by the author until one is added.
+[MIT](LICENSE)

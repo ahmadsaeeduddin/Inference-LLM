@@ -23,7 +23,7 @@ from pathlib import Path
 
 import httpx
 
-from . import catalog, db, downloads, ollama_daemon, system
+from . import catalog, db, downloads, failures, ollama_daemon, system
 from .engines import ENGINES
 from .errors import ConflictError, NotFoundError, UserError
 from .jobs import clean_line
@@ -40,7 +40,7 @@ FIELDS = ("id", "engine", "source_kind", "source_id", "served_name", "title", "m
           "vision")
 
 
-def ollama_name(dep) -> str:
+def ollama_name(dep: Deployment) -> str:
     """Model name inside the Ollama daemon: the pulled name, or the name a downloaded GGUF was imported as."""
     return (dep.options or {}).get("ollama_name") or dep.source_id
 
@@ -51,7 +51,7 @@ def _same_ollama_model(a: str, b: str) -> bool:
 
 
 class Deployment:
-    def __init__(self, **kw):
+    def __init__(self, **kw: object) -> None:
         for f in FIELDS:
             setattr(self, f, kw.get(f))
         self.options = self.options or {}
@@ -468,7 +468,11 @@ class DeploymentManager:
         except OSError:
             return None
         hits = [l for l in lines if _ERR_RE.search(l) and not l.startswith("[panel")]
-        return hits[-1][-300:] if hits else None
+        last = hits[-1][-300:] if hits else None
+        reason = failures.explain(lines[-400:])
+        if reason and last:
+            return f"{reason} Last error: {last}"
+        return reason or last
 
     async def _watch(self, dep: Deployment) -> None:
         eng = ENGINES[dep.engine]

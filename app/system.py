@@ -24,7 +24,7 @@ def _nvml() -> bool:
     return bool(_nvml_state["ok"])
 
 
-def _s(v) -> str:
+def _s(v: object) -> str:
     return v.decode() if isinstance(v, bytes) else str(v)
 
 
@@ -75,7 +75,7 @@ def compute_cap() -> str | None:
     return None
 
 
-def disk_usage(path) -> dict:
+def disk_usage(path: str | os.PathLike) -> dict:
     try:
         u = shutil.disk_usage(path)
         return {"path": str(path), "total": u.total, "used": u.used, "free": u.free}

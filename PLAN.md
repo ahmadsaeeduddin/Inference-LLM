@@ -104,8 +104,8 @@ app/
   metrics.py             rolling stats + GPU sampler + vLLM /metrics scraper
 ui/
   index.html
-  app.js
   style.css
+  js/                    one plain script per tab (core.js first, main.js last)
 ```
 
 ## 4. UI tabs
@@ -135,6 +135,8 @@ Status: Phases 1–4 built and tested on a pod (served and chatted with a GGUF v
 (`app/reqlog.py`: request log in SQLite, 30-day retention, optional prompt/answer text; metrics endpoint; GPU and
 engine-gauge sampler kept in memory for 24 h; Logs + Metrics tabs) together with vision support (detection per repo,
 Vision badges, mmproj auto-select for llama.cpp, image upload in the Playground, vision catalog group); awaiting pod test.
+Repo polish done: MIT license, docs/, tests/ + CI, contributor templates, failure explanations, UI split per tab.
+Planned next: see "Development phase" in README.md.
 
 | Phase | Scope | Done when |
 |---|---|---|

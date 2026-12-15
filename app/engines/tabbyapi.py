@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import yaml
 
 from ..settings import ENGINES, STATE
 from .base import Engine
+
+if TYPE_CHECKING:
+    from ..serving import Deployment
 
 
 class TabbyAPI(Engine):
@@ -22,13 +26,13 @@ class TabbyAPI(Engine):
         {"key": "gpu_split_auto", "label": "Split across GPUs automatically", "type": "bool", "default": True},
     ]
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.dir = ENGINES / "tabbyapi"
 
     def installed(self) -> bool:
         return (self.dir / ".venv" / "bin" / "python").exists() and (self.dir / ".installed.json").exists()
 
-    def command(self, dep, port: int):
+    def command(self, dep: Deployment, port: int) -> tuple[list[str], dict, str | None]:
         o = dep.options
         model = Path(dep.model_path)
         cfg = {

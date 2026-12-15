@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import AsyncIterator
 
 import httpx
 from fastapi import APIRouter, Request
@@ -166,7 +167,7 @@ async def forward(path: str, request: Request):
         return Response(content, status_code=upstream.status_code,
                         media_type=upstream.headers.get("content-type", "application/json"))
 
-    async def relay():
+    async def relay() -> AsyncIterator[bytes]:
         info["status"] = upstream.status_code
         watch = _TokenWatch()
         tail = b""

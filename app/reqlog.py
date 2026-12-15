@@ -13,6 +13,8 @@ import json
 import re
 import time
 from collections import deque
+from collections.abc import Iterator
+from typing import Any
 
 import httpx
 
@@ -60,7 +62,7 @@ def count_images(body: dict) -> int:
 
 def request_text(body: dict) -> str:
     """The request as JSON, with images replaced by a placeholder (they can be megabytes of base64)."""
-    def strip(v):
+    def strip(v: Any) -> Any:
         if isinstance(v, dict):
             if v.get("type") in ("image_url", "input_image", "image"):
                 return {"type": v.get("type"), "image_url": "[image]"}
@@ -73,7 +75,7 @@ def request_text(body: dict) -> str:
     return json.dumps(strip(body), ensure_ascii=False)[:CONTENT_CAP]
 
 
-def _sse_events(raw: bytes):
+def _sse_events(raw: bytes) -> Iterator[Any]:
     for line in raw.decode("utf-8", "replace").splitlines():
         if line.startswith("data:"):
             data = line[5:].strip()
