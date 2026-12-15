@@ -4,31 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Inference-LLM Control Panel</title>
-  <link rel="stylesheet" href="style.css?v=8">
+  <meta name="theme-color" content="#fbfcf8">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <div class="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="logo">IL</div>
-        <div>
-          <div class="brand-name">Inference-LLM</div>
-          <div class="brand-sub">Control panel</div>
-        </div>
-      </div>
-      <nav id="nav"></nav>
-      <div class="sidebar-foot" id="sidebar-foot"></div>
-    </aside>
-    <main>
+    <a class="skip" href="#main-content" onclick="event.preventDefault(); document.getElementById('main-content').focus()">Skip to content</a>
+    <header class="masthead">
+      <a class="brand" href="#overview" aria-label="Inference LLM overview"><i aria-hidden="true"></i>Inference<span>LLM</span></a>
+      <nav id="nav" aria-label="Workspace"></nav>
+      <a class="catalog-link" href="#library">Model library <span aria-hidden="true">↗</span></a>
+    </header>
+    <main id="main-content" tabindex="-1">
       <header class="topbar">
         <h1 id="page-title">Overview</h1>
         <div id="topbar-right" class="row gap"></div>
       </header>
       <div id="view"></div>
     </main>
+    <footer class="host-info" id="sidebar-foot"></footer>
   </div>
   <div id="modal-root"></div>
-  <div id="toasts"></div>
-  <script src="app.js?v=8"></script>
+  <div id="toasts" role="status"></div>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

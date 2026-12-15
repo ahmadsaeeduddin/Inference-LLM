@@ -55,7 +55,15 @@ async function api(path, opts = {}) {
   const r = await fetch(path, init);
   const text = await r.text();
   let data = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    if (r.headers.get("content-type")?.includes("text/html") || /^\s*</.test(text)) {
+      throw new Error(`This server returned a web page for ${path}. Open the panel from its API server, or run node scripts/preview-ui.cjs for a local frontend preview.`);
+    }
+    if (r.ok) throw new Error(`Invalid response from ${path} (expected JSON).`);
+    data = { detail: text };
+  }
   if (!r.ok) {
     const d = data && data.detail;
     throw new Error(typeof d === "string" ? d : d ? JSON.stringify(d) : `${r.status} ${r.statusText}`);
@@ -99,10 +107,30 @@ const TABS = [
 ];
 
 function renderNav() {
-  $("#nav").innerHTML = TABS.map((t) => t.sep ? `<div class="nav-sep"></div>` :
-    `<a href="#${t.id}" class="nav-item ${t.phase ? "disabled" : ""} ${state.tab === t.id ? "active" : ""}">
-      <span>${esc(t.title)}</span>${t.phase ? `<span class="soon">Phase ${t.phase}</span>` : ""}</a>`).join("");
+  const link = (id) => {
+    const tab = TABS.find((t) => t.id === id);
+    const current = state.tab === id ? ' aria-current="page"' : "";
+    return `<a class="nav-item" href="#${id}"${current}>${esc(tab.title)}</a>`;
+  };
+  const menu = (title, ids) => `<details class="nav-menu">
+    <summary class="${ids.includes(state.tab) ? "selected" : ""}">${title}</summary>
+    <div class="nav-options">${ids.map(link).join("")}</div></details>`;
+  $("#nav").innerHTML = link("overview") + menu("Workspace", ["install", "library", "downloads", "serve"])
+    + menu("Operations", ["playground", "endpoints", "logs", "metrics"]) + link("settings");
+  if (state.tab === "library") $(".catalog-link").setAttribute("aria-current", "page");
+  else $(".catalog-link").removeAttribute("aria-current");
 }
+
+document.addEventListener("click", (event) => {
+  document.querySelectorAll(".nav-menu[open]").forEach((menu) => {
+    if (!menu.contains(event.target) || event.target.closest("a")) menu.open = false;
+  });
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const menu = $(".nav-menu[open]");
+  if (menu) { menu.open = false; $("summary", menu).focus(); }
+});
 
 function go() {
   const id = (location.hash || "#overview").slice(1);
@@ -113,7 +141,8 @@ function go() {
   const tip = $("#chart-tip");
   if (tip) tip.style.display = "none";
   renderNav();
-  $("#page-title").textContent = tab.title;
+  document.body.dataset.page = tab.id;
+  $("#page-title").textContent = tab.id === "overview" ? "System overview." : tab.title;
   const view = $("#view");
   if (tab.phase) {
     view.innerHTML = `<div class="card empty"><h3>${esc(tab.title)} arrives in Phase ${tab.phase}</h3>
@@ -207,7 +236,25 @@ async function renderOverview() {
       <span class="row gap"><span class="muted small">${esc(d.engine_title)}</span><span class="badge ${statusClass(d.status)}">${esc(d.status)}</span></span></div>`).join("")
       : `<p class="muted small" style="margin:0">Nothing is being served yet.</p>`}</div>`;
   const pod = sys.pod;
+  const nextStep = steps.find(([done]) => !done);
+  const memory = sys.ram;
+  const readouts = [
+    [installed.length, "Engines installed", "#install"],
+    [complete.length, "Local models", "#downloads"],
+    [live.length, "Active deployments", "#serve"],
+  ];
   return `
+  <section class="monitor-stage" aria-label="System memory and activity">
+    <div class="monitor">
+      <div class="monitor-surface">
+        <div class="monitor-cap"><span><i aria-hidden="true"></i> Resource monitor</span><a href="#metrics">View metrics ↗</a></div>
+        <div class="memory-reading"><span>System RAM in use</span><strong>${fmtBytes(memory.used)}</strong></div>
+        <div class="memory-scale">${bar(memory.used, memory.total)}<div><span>0</span><span>${fmtBytes(memory.total)} total</span></div></div>
+      </div>
+      <div class="readouts">${readouts.map(([n, label, url]) => `<a href="${url}"><strong>${n}</strong><span>${label}</span></a>`).join("")}</div>
+    </div>
+  </section>
+  <div class="system-heading"><h2>Machine details</h2><a class="next-step" href="${nextStep[2]}">${esc(nextStep[1])} →</a></div>
   <div class="grid three">
     <div class="card"><h3>GPU</h3>${gpuHtml}</div>
     <div class="card"><h3>Storage</h3>${disks}
@@ -451,12 +498,15 @@ async function refreshRepoModal() {
   }
 }
 
-function fitPill(o) {
+function fitPill(o, scale) {
   const f = o.fit || {};
   const txt = { fits: "Fits", tight: "Tight", multi: "Multi-GPU", no: "Too big", unknown: "?" }[f.status] || "?";
   const tip = f.need_min ? `Needs ≈${fmtBytes(f.need_min)} to load, ≈${fmtBytes(f.need_ok)} for comfortable context. ${f.reason || ""}` : (f.reason || "");
+  const ruler = f.vram && f.need_min && scale ? `<div class="fit-ruler" aria-hidden="true">
+    <i style="width:${pct(f.need_ok, scale)}%"></i><b style="width:${pct(f.need_min, scale)}%"></b>
+    <em style="left:${pct(f.vram, scale)}%"></em></div>` : "";
   return `<div class="fit fit-${esc(f.status || "unknown")}" title="${esc(tip)}"><span>${esc(o.label)}</span><b>${txt}</b>
-    ${f.need_min ? `<span class="muted">≈${fmtBytes(f.need_min)}</span>` : ""}</div>`;
+    ${f.need_min ? `<span class="muted">≈${fmtBytes(f.need_min)}</span>` : ""}${ruler}</div>`;
 }
 
 function variantAction(info, v) {
@@ -478,13 +528,16 @@ function repoDetail(info) {
     ["Updated", info.last_modified ? info.last_modified.slice(0, 10) : "—"],
     ["Gated", info.gated ? String(info.gated) : "No"],
   ];
+  // All options in this repository share one scale, including options larger than the GPU.
+  const fitScale = info.variants.reduce((largest, variant) =>
+    variant.serve_options.reduce((n, option) => Math.max(n, option.fit?.need_ok || 0), largest), g.vram || 0);
   const rows = info.variants.map((v) => `<tr>
       <td><b>${esc(v.label)}</b>${v.parts > 1 ? ` <span class="muted small">(${v.parts} files)</span>` : ""}
         ${v.revision ? `<div class="small muted">branch <span class="mono">${esc(v.revision)}</span></div>` : ""}
         ${v.file_label && v.file_label !== v.label ? `<div class="small muted mono">${esc(v.file_label)}</div>` : ""}</td>
       <td>${v.size ? (v.size_estimated ? "≈" : "") + fmtBytes(v.size) : "—"}</td>
       <td>${v.engines.map(engineChip).join("")}</td>
-      <td>${v.serve_options.map(fitPill).join("") || `<span class="muted small">add-on file</span>`}</td>
+      <td>${v.serve_options.map((option) => fitPill(option, fitScale)).join("") || `<span class="muted small">add-on file</span>`}</td>
       <td class="right">${variantAction(info, v)}</td>
     </tr>`).join("");
   return `
@@ -499,7 +552,7 @@ function repoDetail(info) {
     ${info.vision_note ? `<div class="${info.vision ? "info-box" : "warn-box"}"><b>Image input:</b> ${esc(info.vision_note)}</div>` : ""}
     ${info.warnings.map((w) => `<div class="warn-box">${esc(w)}</div>`).join("")}
     <div class="small muted" style="margin:10px 0">
-      ${g.name ? `VRAM fit is checked against <b>${esc(g.name)}</b> (${fmtBytes(g.vram)}${g.count > 1 ? ` ×${g.count}` : ""}). Hover a fit label for details.` : "No GPU detected, so VRAM fit is unknown."}
+      ${g.name ? `VRAM fit is checked against <b>${esc(g.name)}</b> (${fmtBytes(g.vram)}${g.count > 1 ? ` ×${g.count}` : ""}). On each ruler, solid shows estimated load memory, shading adds context headroom, and the tick marks single-GPU capacity.` : "No GPU detected, so VRAM fit is unknown."}
       Free disk: <b>${fmtBytes(info.disk_free)}</b>.
     </div>
     ${info.variants.length ? `<div class="table-wrap"><table>
@@ -723,7 +776,7 @@ function serveFormHtml() {
       ${oll.length ? `<optgroup label="Ollama models">${oll.map(opt).join("")}</optgroup>` : ""}
     </select></label>
     ${src.path ? `<div class="small muted mono" style="margin:-8px 0 10px">${esc(src.path)}</div>` : ""}
-    <div style="margin-bottom:14px">${src.serve_options.map(fitPill).join("")}${src.vision ? visionChip : ""}</div>
+    <div style="margin-bottom:14px">${src.serve_options.map((option) => fitPill(option)).join("")}${src.vision ? visionChip : ""}</div>
     ${src.vision && sel.engine === "llamacpp" ? `<div class="info-box">Image input is on: the vision add-on (mmproj) is selected below. Set it to None for text only.</div>` : ""}
     ${src.vision && sel.engine === "ollama" && src.kind === "local" ? `<div class="warn-box">Imported GGUFs are text-only in Ollama. Use <b>llama.cpp</b> to send images to this model.</div>` : ""}
     ${!src.vision && src.format === "gguf" && src.kind === "local" ? `<div class="small muted" style="margin:-6px 0 12px">Text-only as downloaded. If this repo has an <b>mmproj</b> file, download it too to enable image input.</div>` : ""}
@@ -1158,8 +1211,8 @@ async function openRequest(id) {
 }
 
 /* ================================================================ Metrics (Phase 5) */
-// Series colors: validated (CVD + contrast) against the panel surface #161921. Errors use the status red.
-const CH = { s: ["#338ced", "#e76624", "#00a888"], bad: "#dc3c3d", grid: "#272c38", axis: "#3a4150", ink2: "#8a92a6" };
+// Chart inks for the light panel surface.
+const CH = { s: ["#48651b", "#884725", "#276879"], bad: "#ac3632", grid: "#dcded4", axis: "#9fa695", ink2: "#566152" };
 const RANGE_LABELS = { "15m": "15 min", "1h": "1 hour", "6h": "6 hours", "24h": "24 hours", "7d": "7 days" };
 const charts = new Map();
 const GB = 1024 ** 3;
@@ -1239,7 +1292,7 @@ function chartSvg(c) {
         d += `${brk ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`;
         const next = pts[i + 1];
         const isolated = brk && (!next || (c.gap && next[2] - p[2] > c.gap));
-        if (isolated) marks += `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.color}" stroke="#161921" stroke-width="2"/>`;
+        if (isolated) marks += `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.color}" stroke="#ffffff" stroke-width="2"/>`;
         prev = p;
         lastPt = { p, v: s.values[i] };
       });
@@ -1257,7 +1310,7 @@ function chartSvg(c) {
   const empty = hasData ? "" : `<text x="${L + pw / 2}" y="${T + ph / 2}" text-anchor="middle" class="ch-empty">${esc(c.empty || "No data in this time range yet")}</text>`;
   return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="${esc(c.title || "")}">
     ${g}${marks}${empty}
-    <rect class="ch-band" x="0" y="${T}" width="0" height="${ph}" fill="#ffffff" opacity="0.06" visibility="hidden"/>
+    <rect class="ch-band" x="0" y="${T}" width="0" height="${ph}" fill="#455820" opacity="0.09" visibility="hidden"/>
     <line class="ch-xh" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="${CH.ink2}" stroke-width="1" visibility="hidden"/>
     <rect class="ch-hit" data-chart="${esc(c.id)}" x="${L}" y="${T}" width="${pw}" height="${ph}" fill="transparent" tabindex="0"/>
   </svg>`;
