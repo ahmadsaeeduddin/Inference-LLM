@@ -86,6 +86,11 @@ Inference-LLM turns that into a repeatable, point-and-click workflow:
   - `uv` manages every Python environment.
 - **Honest about resources.** The panel reads the pod's own cgroup limits, so RAM and CPU show your share, not the host machine's.
 
+## Screenshots
+
+![The Overview page on a RunPod A40 pod: GPU, VRAM, the pod's own RAM share, storage, installed engines and active deployments](docs/screenshots/overview.png)
+<p align="center"><sub>The real Overview page on an NVIDIA A40 pod, with the pod ID and URL blurred.</sub></p>
+
 ## Quick start
 
 ### On RunPod (recommended today)
@@ -257,7 +262,7 @@ These are planned but **not built yet**. Contributions are welcome; see [CONTRIB
 | **Multi-GPU control** | Choose which GPU each model runs on. Split one model across 2× / 4× GPUs (tensor parallel) from the Serve form. |
 | **More input types** | Audio (speech-to-text models) and video input in the Playground and the API. |
 | **Usage per API key** | Token and request counts per key, for sharing one pod between people or apps. |
-| **Real screenshots** | Screenshots from a live pod next to the animated tour. |
+| **More screenshots** | Real screenshots of Serve, Playground and Metrics next to the Overview one. |
 | **TabbyAPI end-to-end testing** | Verify EXL2 / EXL3 serving on a real pod. |
 
 ## Security notice

@@ -25,7 +25,7 @@ First public version.
 - Endpoints page with copy-ready curl, Python and JavaScript snippets.
 - Request logs (filter, detail, CSV export, optional content logging) and metrics charts (latency, TTFT, throughput, errors, GPU, VRAM, power, KV cache).
 - RAM and CPU figures read from the pod's cgroup limits instead of the host machine's.
-- README with an animated showcase.
+- README with an animated showcase and a real screenshot of the Overview page.
 - MIT license, contributing guide, security policy, issue and pull request templates.
 - Documentation in `docs/`: getting started, vision models, API usage, configuration, troubleshooting.
 - Unit tests (`tests/`, no GPU needed) and a GitHub Actions workflow that runs them on every push and pull request.
