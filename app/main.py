@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -28,6 +29,27 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Inference-LLM Control Panel", lifespan=lifespan)
+
+
+class _ApiCORS(CORSMiddleware):
+    """CORS for the OpenAI-compatible API only (/v1/*), so web pages on other
+    origins (e.g. a local tool at http://127.0.0.1:8766) can call it from the
+    browser. The control API (/api/*) stays same-origin."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path", "").startswith("/v1"):
+            await super().__call__(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
+app.add_middleware(
+    _ApiCORS,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    max_age=600,
+)
 
 
 @app.exception_handler(UserError)
